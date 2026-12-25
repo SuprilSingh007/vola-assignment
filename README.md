@@ -37,3 +37,19 @@ agree.
 
 **Refunds and cashback count as income**, following the spec's "negative is money in". The
 trade-off is that spending on returned items looks slightly high.
+
+**The model asks for calculations; it never writes them** (`operations.py`). It fills in one small
+JSON query (filter, group, aggregate, sort, top n), which is validated before anything runs. One
+general query covers more questions than a set of narrow tools, and is safer than running pandas or
+SQL written by a model. The query has no user field, and the engine refuses rows from more than one
+user.
+
+**Results carry their own evidence.** Each result holds the numbers, the exact dates and the filters
+used. The same object goes to the model, to `data_summary` and to the hallucination check. Shares
+and averages are calculated here so that the model doesn't have to do arithmetic.
+
+**Empty results explain themselves.** They say why nothing was found (before your data starts, no
+such category, income rather than spending) and name the nearest month that has matching data.
+
+**Merchant names match loosely**, so "trader joes" finds "Trader Joe's" and "amazon" also finds
+"Amazon Refund". The result lists the merchants it matched, so a match that is too wide is visible.

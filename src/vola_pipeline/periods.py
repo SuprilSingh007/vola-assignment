@@ -6,8 +6,13 @@ Periods are whole calendar months counted back from `today`, as the spec defines
 - `last_3_months`, `last_6_months` and any month count include the current month.
 
 So with today = 31 December 2025, last_month is November and last_3_months is October-December.
+
+Beyond the spec's four names, a period can be one month ("2025-03") or a run of months
+("2025-06/2025-08", the ISO 8601 way to write an interval), for questions that name a month.
 """
 
+import re
+from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
@@ -39,9 +44,7 @@ class DateRange:
 
 def calendar_month(year: int, month: int) -> DateRange:
     """One full month, for questions such as "in March 2025"."""
-    start = date(year, month, 1)
-    next_month = (start + timedelta(days=31)).replace(day=1)
-    return DateRange(start, next_month - timedelta(days=1))
+    return DateRange(date(year, month, 1), date(year, month, monthrange(year, month)[1]))
 
 
 def last_month(today: date) -> DateRange:
@@ -58,9 +61,26 @@ def last_n_months(months: int, today: date) -> DateRange:
     return DateRange(date(first // 12, first % 12 + 1, 1), today)
 
 
-def resolve_period(period: Period, *, today: date, first_date: date) -> DateRange:
-    """Dates for a named period. `first_date` is where `all` starts."""
+def parse_period(text: str) -> Period | DateRange:
+    """Read a period name, "YYYY-MM" or "YYYY-MM/YYYY-MM". Raises ValueError for anything else."""
+    if text in list(Period):
+        return Period(text)
+    match = re.fullmatch(r"([0-9]{4})-([0-9]{2})(?:/([0-9]{4})-([0-9]{2}))?", text)
+    if match is None:
+        names = ", ".join(Period)
+        raise ValueError(f"period must be one of {names}, or YYYY-MM, or YYYY-MM/YYYY-MM")
+    year, month, end_year, end_month = match.groups()
+    first = calendar_month(int(year), int(month))
+    if end_year is None:
+        return first
+    return DateRange(first.start, calendar_month(int(end_year), int(end_month)).end)
+
+
+def resolve_period(period: Period | DateRange, *, today: date, first_date: date) -> DateRange:
+    """Exact dates for a parsed period. `first_date` is where `all` starts."""
     match period:
+        case DateRange():
+            return period
         case Period.LAST_MONTH:
             return last_month(today)
         case Period.LAST_3_MONTHS:

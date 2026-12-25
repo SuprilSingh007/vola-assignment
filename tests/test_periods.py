@@ -8,6 +8,7 @@ from vola_pipeline.periods import (
     calendar_month,
     last_month,
     last_n_months,
+    parse_period,
     resolve_period,
 )
 
@@ -79,6 +80,46 @@ def test_calendar_month_covers_the_whole_month(year: int, month: int, last_day: 
 def test_calendar_month_rejects_month_13() -> None:
     with pytest.raises(ValueError):
         calendar_month(2025, 13)
+
+
+def test_explicit_months_are_parsed() -> None:
+    march = parse_period("2025-03")
+    summer = parse_period("2025-06/2025-08")
+
+    assert march == DateRange(date(2025, 3, 1), date(2025, 3, 31))
+    assert summer == DateRange(date(2025, 6, 1), date(2025, 8, 31))
+    assert resolve_period(march, today=TODAY, first_date=FIRST) == march
+
+
+def test_every_period_name_is_parsed() -> None:
+    assert [parse_period(name) for name in Period] == list(Period)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "last_year",
+        "LAST_MONTH",
+        "March 2025",
+        "2025",
+        "2025-3",
+        "2025-13",
+        "2025-00",
+        "0000-01",
+        "2025-08/2025-06",  # backwards
+        "2025-06/",
+        "2025-03\n",
+        "\u0662\u0660\u0662\u0665-\u0660\u0663",  # 2025-03 in Arabic digits
+    ],
+)
+def test_unreadable_periods_are_rejected(text: str) -> None:
+    with pytest.raises(ValueError):
+        parse_period(text)
+
+
+def test_last_representable_month_does_not_overflow() -> None:
+    assert parse_period("9999-12") == DateRange(date(9999, 12, 1), date(9999, 12, 31))
 
 
 def test_backwards_range_is_rejected() -> None:
