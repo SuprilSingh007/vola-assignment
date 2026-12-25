@@ -1,0 +1,48 @@
+[project]
+name = "vola-pipeline"
+version = "0.1.0"
+description = "Agentic analysis pipeline over per-user transaction data"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "openai>=3.76.1",
+    "openpyxl>=3.1.5",
+    "pandas>=3.1.2",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vola_pipeline"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+xfail_strict = true
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# S = bandit security rules: S102 and S307 fail the lint if exec/eval ever appear.
+select = ["E", "F", "I", "UP", "B", "SIM", "S", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106"]  # plain asserts and fake keys are fine in tests
+
+[tool.mypy]
+strict = true
+packages = ["vola_pipeline"]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pandas-stubs>=3.1.2.261202",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
