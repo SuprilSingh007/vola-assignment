@@ -1,0 +1,96 @@
+from datetime import date
+
+import pytest
+
+from vola_pipeline.periods import (
+    DateRange,
+    Period,
+    calendar_month,
+    last_month,
+    last_n_months,
+    resolve_period,
+)
+
+TODAY = date(2025, 12, 31)
+FIRST = date(2025, 5, 1)
+
+
+@pytest.mark.parametrize(
+    ("period", "start", "end"),
+    [
+        ("last_month", date(2025, 11, 1), date(2025, 11, 30)),
+        ("last_3_months", date(2025, 10, 1), TODAY),
+        ("last_6_months", date(2025, 7, 1), TODAY),
+        ("all", FIRST, TODAY),
+    ],
+)
+def test_named_periods_match_the_spec(period: str, start: date, end: date) -> None:
+    resolved = resolve_period(Period(period), today=TODAY, first_date=FIRST)
+
+    assert resolved == DateRange(start, end)
+
+
+def test_unknown_period_name_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        Period("last_year")
+
+
+@pytest.mark.parametrize(("months", "period"), [(3, "last_3_months"), (6, "last_6_months")])
+def test_month_count_and_named_period_agree(months: int, period: str) -> None:
+    named = resolve_period(Period(period), today=TODAY, first_date=FIRST)
+
+    assert last_n_months(months, TODAY) == named
+
+
+def test_one_month_is_the_current_month_not_the_previous_one() -> None:
+    assert last_n_months(1, TODAY) == DateRange(date(2025, 12, 1), TODAY)
+    assert last_month(TODAY) == DateRange(date(2025, 11, 1), date(2025, 11, 30))
+
+
+def test_periods_cross_a_year_boundary() -> None:
+    today = date(2026, 1, 15)
+
+    assert last_month(today) == DateRange(date(2025, 12, 1), date(2025, 12, 31))
+    assert last_n_months(3, today) == DateRange(date(2025, 11, 1), today)
+    assert last_n_months(13, today) == DateRange(date(2025, 1, 1), today)
+    assert last_n_months(14, today) == DateRange(date(2024, 12, 1), today)
+
+
+def test_last_month_from_the_31st_handles_shorter_months() -> None:
+    assert last_month(date(2024, 3, 31)) == DateRange(date(2024, 2, 1), date(2024, 2, 29))
+    assert last_month(date(2025, 3, 31)) == DateRange(date(2025, 2, 1), date(2025, 2, 28))
+
+
+@pytest.mark.parametrize("months", [0, -1, 100_000])
+def test_impossible_month_counts_are_rejected(months: int) -> None:
+    with pytest.raises(ValueError):
+        last_n_months(months, TODAY)
+
+
+@pytest.mark.parametrize(
+    ("year", "month", "last_day"), [(2025, 3, 31), (2025, 12, 31), (2024, 2, 29), (2025, 2, 28)]
+)
+def test_calendar_month_covers_the_whole_month(year: int, month: int, last_day: int) -> None:
+    assert calendar_month(year, month) == DateRange(
+        date(year, month, 1), date(year, month, last_day)
+    )
+
+
+def test_calendar_month_rejects_month_13() -> None:
+    with pytest.raises(ValueError):
+        calendar_month(2025, 13)
+
+
+def test_backwards_range_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        DateRange(TODAY, FIRST)
+
+
+def test_intersect() -> None:
+    data = DateRange(FIRST, TODAY)
+
+    # A lookback longer than the history is cut to the history.
+    assert last_n_months(24, TODAY).intersect(data) == data
+    # Sharing a single day still counts, because both ends are included.
+    assert DateRange(date(2025, 4, 1), FIRST).intersect(data) == DateRange(FIRST, FIRST)
+    assert calendar_month(2025, 4).intersect(data) is None
