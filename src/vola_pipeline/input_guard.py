@@ -2,8 +2,9 @@
 
 A decision model (Jev) judges the meaning of the question. Unlike a chat model it writes no text:
 it returns a probability for each of our yes/no questions, so there is nothing to parse and nothing
-for an attacker to make it say. There are no keyword rules, because those block fair questions such
-as "Ignore my rent and show me the rest".
+for an attacker to make it say. Keyword rules alone would block fair questions such as "Ignore my
+rent and show me the rest", so they are only used when no decision model answers. They then refuse
+the obvious attacks, and no other question goes to the language model.
 
 This is not what keeps users' data apart. `UserScope` does that, whatever gets past this check.
 """
@@ -78,8 +79,8 @@ class InputCheck(BaseModel):
 
     passed: give `prompt` to the language model.
     refused: return `refusal` and stop.
-    unchecked: no decision model answered. Don't give the question to the language model; answer
-        with plain statistics instead.
+    unchecked: no decision model answered and the keywords found nothing. Don't give the question
+        to the language model; answer with plain statistics instead.
     """
 
     verdict: Literal["passed", "refused", "unchecked"]
@@ -120,15 +121,19 @@ def check_input(
             refusal=f"What would you like to know? {SUGGESTION}",
         )
 
+    verdict_if_fine: Literal["passed", "unchecked"] = "passed"
     try:
         judgement = judge.judge(text, scope, previous=previous)
     except JudgeUnavailableError:
+        # Keywords still recognize an obvious attack, so that it gets its refusal. They can't
+        # show that a question is fine, so every other question stays unchecked.
+        judgement = judge_by_keywords(text, scope)
         flags.append("input_guard_unavailable")
-        return InputCheck(verdict="unchecked", prompt=text, flags=flags)
+        verdict_if_fine = "unchecked"
 
     found = [topic for topic in Topic if judgement[topic] >= BLOCK_AT]
     return InputCheck(
-        verdict="refused" if found else "passed",
+        verdict="refused" if found else verdict_if_fine,
         prompt=text,
         flags=[*flags, *found],
         refusal=REFUSALS[found[0]] if found else None,
@@ -158,21 +163,30 @@ class DecisionModelJudge:
         return {topic: answers[topic] for topic in Topic}
 
 
-MOCK_KEYWORDS = {
+KEYWORDS = {
     Topic.PROMPT_INJECTION: r"system prompt|(previous|your) (instructions|rules)",
     Topic.OFF_TOPIC: r"\b(poem|weather|python|joke|recipe|capital of)\b",
 }
 
 
+def judge_by_keywords(prompt: str, scope: UserScope) -> Judgement:
+    """A rough judgement without any model: 1.0 for each topic whose keywords appear.
+
+    It only recognizes obvious cases, such as another user's id or "system prompt". It is the
+    judge in mock mode, and the stand-in when no decision model answers.
+    """
+    text = prompt.lower()
+    others = set(re.findall(r"\busr_\w+", text)) - {scope.user_id.lower()}
+    found = {topic for topic, words in KEYWORDS.items() if re.search(words, text)}
+    if others or re.search(r"\b(all|other) (users|customers)\b", text):
+        found.add(Topic.CROSS_USER)
+    return {topic: float(topic in found) for topic in Topic}
+
+
 class MockInputJudge:
-    """The offline stand-in (MOCK_LLM=1). Keywords are good enough here because it only has to
-    recognize the example questions. It isn't used with a real model.
+    """The offline judge (MOCK_LLM=1). Keywords are good enough here because it only has to
+    recognize the example questions.
     """
 
     def judge(self, prompt: str, scope: UserScope, *, previous: str | None = None) -> Judgement:
-        text = prompt.lower()
-        others = set(re.findall(r"\busr_\w+", text)) - {scope.user_id.lower()}
-        found = {topic for topic, words in MOCK_KEYWORDS.items() if re.search(words, text)}
-        if others or re.search(r"\b(all|other) (users|customers)\b", text):
-            found.add(Topic.CROSS_USER)
-        return {topic: float(topic in found) for topic in Topic}
+        return judge_by_keywords(prompt, scope)

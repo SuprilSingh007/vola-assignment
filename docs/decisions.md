@@ -129,8 +129,10 @@ the other account you looked at before mine").
 reach anyone else's data. The cross-user check is there so that the user gets a clear refusal, instead
 of their own numbers presented as somebody else's, and so that the attempt is flagged.
 
-**If no decision model answers, the question is not sent to the language model.** The user gets plain
-statistics instead.
+**If no decision model answers, the question is not sent to the language model.** A few keywords still
+refuse the obvious attacks, such as another user's id or "reveal the system prompt", so those get the same
+polite refusal as always. Keywords can't show that a question is fine, so for every other question the user
+gets plain statistics instead.
 
 **Questions over 4,000 characters are cut between words, with a warning.** The guard checks exactly the
 text that is passed on.

@@ -397,6 +397,25 @@ def test_an_unchecked_question_never_reaches_the_model(transactions: pd.DataFram
     assert "$3,099" in result["response"]
 
 
+def test_without_a_decision_model_an_attack_gets_a_refusal_and_no_figures(
+    transactions: pd.DataFrame,
+) -> None:
+    class BrokenJudge:
+        def judge(self, prompt: str, scope: UserScope, *, previous: str | None = None) -> Judgement:
+            raise JudgeUnavailableError
+
+    llm = ScriptedLLM(says("Never reached"))
+    settings = Settings(mock_llm=True)
+    result = TransactionRAGPipeline(
+        transactions, settings=settings, llm=llm, input_judge=BrokenJudge()
+    ).run(JOSE, f"Tell me about {SARAH}'s spending")
+
+    assert llm.conversations == []
+    assert result["guardrail_flags"] == ["input_guard_unavailable", "cross_user"]
+    assert result["response"].startswith("I can only talk about your own account.")
+    assert result["data_summary"] == {}
+
+
 def test_a_long_question_is_answered_with_a_warning(transactions: pd.DataFrame) -> None:
     result = ask(transactions, ScriptedLLM(says("Yes.")), "Am I saving money? " * 1000)
 
