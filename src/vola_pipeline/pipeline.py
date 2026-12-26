@@ -22,12 +22,13 @@ from pydantic import BaseModel
 
 from vola_pipeline.audit import AuditLog, Redactor
 from vola_pipeline.cache import Exchange, UserCache, VizState, data_version
+from vola_pipeline.calculator import KnownNumber, known_numbers
 from vola_pipeline.charts import AXES, ChartResult
 from vola_pipeline.config import Settings
 from vola_pipeline.data import prepare_transactions
 from vola_pipeline.decisions import MODELS, TIMEOUT_SECONDS, JudgeUnavailableError
 from vola_pipeline.errors import ErrorDetail
-from vola_pipeline.grounding import Problem, find_problems
+from vola_pipeline.grounding import Problem, find_problems, numbers_in
 from vola_pipeline.input_guard import (
     MAX_PROMPT_CHARACTERS,
     InputJudge,
@@ -248,13 +249,14 @@ class TransactionRAGPipeline:
                 answer, work.outcomes, profile=profile, today=scope.today, question=question
             )
 
-        answer = self._converse(scope, messages, work, allowance)
+        asked = numbers_in(question)
+        answer = self._converse(scope, profile, asked, messages, work, allowance)
         if problems := problems_in(answer):
             messages += [
                 {"role": "assistant", "content": answer},
                 {"role": "user", "content": correction(problems)},
             ]
-            answer = self._converse(scope, messages, work, allowance)
+            answer = self._converse(scope, profile, asked, messages, work, allowance)
             if problems_in(answer):
                 raise _NoAnswerError("ungrounded_answer_blocked")
             work.flag("ungrounded_answer_corrected")
@@ -268,7 +270,13 @@ class TransactionRAGPipeline:
         return answer
 
     def _converse(
-        self, scope: UserScope, messages: list[Message], work: _Work, allowance: Allowance
+        self,
+        scope: UserScope,
+        profile: UserProfile,
+        asked: list[float],
+        messages: list[Message],
+        work: _Work,
+        allowance: Allowance,
     ) -> str:
         """Let the model call tools until it answers. Adds the tool calls to `messages`."""
         failed_rounds = 0
@@ -282,10 +290,12 @@ class TransactionRAGPipeline:
             )
             if must_answer or not reply.tool_calls:
                 break
-            outcomes = [
-                self._run_call(scope, call, position)
-                for position, call in enumerate(reply.tool_calls, start=1)
-            ]
+            outcomes: list[ToolOutcome] = []
+            for position, call in enumerate(reply.tool_calls, start=1):
+                # In order, so that a calculation can use a result from the same round.
+                results = [each.result for each in work.outcomes + outcomes if each.result]
+                known = known_numbers(results, profile, asked)
+                outcomes.append(self._run_call(scope, call, position, known))
             work.keep(outcomes)
             if any(outcome.error and outcome.error.code == "cross_user" for outcome in outcomes):
                 work.flag("cross_user_tool_call")
@@ -301,12 +311,20 @@ class TransactionRAGPipeline:
             raise _NoAnswerError
         return reply.text
 
-    def _run_call(self, scope: UserScope, call: ToolCall, number: int) -> ToolOutcome:
+    def _run_call(
+        self, scope: UserScope, call: ToolCall, number: int, known: list[KnownNumber]
+    ) -> ToolOutcome:
         if number > MAX_CALLS_PER_ROUND:
             message = f"Call at most {MAX_CALLS_PER_ROUND} tools at once."
             return ToolOutcome(tool=None, error=ErrorDetail(code="too_many_calls", message=message))
         try:
-            return run_tool(scope, call.name, call.arguments, output_dir=self._settings.output_dir)
+            return run_tool(
+                scope,
+                call.name,
+                call.arguments,
+                output_dir=self._settings.output_dir,
+                known=known,
+            )
         except Exception as error:  # a full disk, for example. The rest can still be answered.
             logger.error("tool failed: %s", type(error).__name__)
             return ToolOutcome(

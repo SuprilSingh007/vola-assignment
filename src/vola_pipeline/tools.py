@@ -9,16 +9,24 @@ scope and then dropped. No tool receives it, so it can't choose whose data is re
 """
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, Self
 
 import pandas as pd
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from vola_pipeline.arguments import ToolArguments
+from vola_pipeline.calculator import (
+    CalculateArguments,
+    CalculationError,
+    CalculationResult,
+    KnownNumber,
+    Result,
+    calculate,
+)
 from vola_pipeline.charts import (
     CategoryBreakdownArguments,
     ChartResult,
@@ -28,6 +36,7 @@ from vola_pipeline.charts import (
     plot_category_breakdown,
     plot_income_vs_expense,
     plot_monthly_spending_trend,
+    plot_query,
     plot_top_subcategories,
 )
 from vola_pipeline.errors import ErrorCode, ErrorDetail
@@ -43,7 +52,7 @@ class ToolOutcome(BaseModel):
     tool: str | None  # None when the model named a tool that doesn't exist
     # The checked arguments with their defaults. For our own use, so not part of the output.
     arguments: dict[str, Any] = Field(default={}, exclude=True)
-    result: QueryResult | ChartResult | None = None
+    result: QueryResult | ChartResult | CalculationResult | None = None
     error: ErrorDetail | None = None
 
 
@@ -51,8 +60,15 @@ class ToolOutcome(BaseModel):
 class _Tool:
     description: str
     arguments: type[ToolArguments]
-    run: Callable[[UserScope, Any, Path], QueryResult | ChartResult]
+    run: Callable[["_Context", Any], Result]
     shows_user_id: bool
+
+
+@dataclass(frozen=True)
+class _Context:
+    scope: UserScope
+    output_dir: Path
+    known: Sequence[KnownNumber]
 
 
 class _Plot(Protocol):
@@ -62,22 +78,54 @@ class _Plot(Protocol):
 
 
 def _chart(description: str, arguments: type[ToolArguments], plot: _Plot) -> _Tool:
-    def run(scope: UserScope, arguments: Any, output_dir: Path) -> ChartResult:
-        return plot(scope.rows, arguments, today=scope.today, output_dir=output_dir)
+    def run(context: _Context, arguments: Any) -> ChartResult:
+        scope = context.scope
+        return plot(scope.rows, arguments, today=scope.today, output_dir=context.output_dir)
 
     return _Tool(description, arguments, run, shows_user_id=True)
 
 
-def _run_query(scope: UserScope, query: Query, output_dir: Path) -> QueryResult:
+class QueryArguments(Query):
+    chart: bool = Field(
+        default=False,
+        description="Also draw the result as bars, one for each group. Needs group_by. Only for "
+        "what no plot tool shows, such as weekends against weekdays, never next to one that "
+        "shows the same.",
+    )
+
+    @model_validator(mode="after")
+    def _check_chart(self) -> Self:
+        if self.chart and self.group_by is None:
+            raise ValueError("chart needs a group_by")
+        return self
+
+
+def _run_query(context: _Context, arguments: QueryArguments) -> QueryResult | ChartResult:
+    query = Query.model_validate(arguments.model_dump(exclude={"chart"}))
+    scope = context.scope
+    if arguments.chart:
+        return plot_query(scope.rows, query, today=scope.today, output_dir=context.output_dir)
     return run_query(scope.rows, query, today=scope.today)
+
+
+def _run_calculation(context: _Context, arguments: CalculateArguments) -> CalculationResult:
+    return calculate(arguments, context.known)
 
 
 _TOOLS = {
     "query_transactions": _Tool(
         "Calculate exact numbers from the user's transactions. Use it for every amount, count or "
-        "date you mention that no chart result already gives you.",
-        Query,
+        "date you mention that no chart result already gives you. It can draw its result too.",
+        QueryArguments,
         _run_query,
+        shows_user_id=False,
+    ),
+    "calculate": _Tool(
+        "Arithmetic with numbers from earlier results, for what no single query gives: a total of "
+        "two results, the difference between them, 20% less, a yearly amount, or how many months "
+        "until a goal.",
+        CalculateArguments,
+        _run_calculation,
         shows_user_id=False,
     ),
     "plot_monthly_spending_trend": _chart(
@@ -133,8 +181,18 @@ def tool_definitions() -> list[dict[str, Any]]:
     return definitions
 
 
-def run_tool(scope: UserScope, name: str, arguments: str, *, output_dir: Path) -> ToolOutcome:
-    """Run one tool call exactly as the model wrote it: a tool name and a JSON string."""
+def run_tool(
+    scope: UserScope,
+    name: str,
+    arguments: str,
+    *,
+    output_dir: Path,
+    known: Sequence[KnownNumber] = (),
+) -> ToolOutcome:
+    """Run one tool call exactly as the model wrote it: a tool name and a JSON string.
+
+    `known` are the numbers that `calculate` may use.
+    """
     tool = _TOOLS.get(name)
     known_name = name if tool else None
 
@@ -162,11 +220,11 @@ def run_tool(scope: UserScope, name: str, arguments: str, *, output_dir: Path) -
         checked = tool.arguments.model_validate(given)
     except ValidationError as error:
         return failed("invalid_arguments", _explain(error))
-    return ToolOutcome(
-        tool=name,
-        arguments=checked.model_dump(exclude_none=True),
-        result=tool.run(scope, checked, output_dir),
-    )
+    try:
+        result = tool.run(_Context(scope, output_dir, known), checked)
+    except CalculationError as error:
+        return failed("invalid_arguments", str(error))
+    return ToolOutcome(tool=name, arguments=checked.model_dump(exclude_none=True), result=result)
 
 
 def _explain(error: ValidationError) -> str:

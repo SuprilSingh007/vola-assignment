@@ -1,42 +1,9 @@
 {
   "user_name": "Marcus Johnson",
-  "response": "You spent the most on **housing** last month (November 2025): **$1,710**. The chart below shows how your spending was split across categories.",
+  "response": "In November 2025, you spent the most on **housing: $1,710**.",
   "data_summary": {
     "today": "2025-12-31",
     "results": [
-      {
-        "tool": "query_transactions",
-        "result": {
-          "query": {
-            "metric": "spending",
-            "period": "last_month",
-            "aggregate": "total",
-            "group_by": "parent_category",
-            "sort": "largest_first",
-            "top_n": 1
-          },
-          "requested": {
-            "start": "2025-11-01",
-            "end": "2025-11-30"
-          },
-          "covered": {
-            "start": "2025-11-01",
-            "end": "2025-11-30"
-          },
-          "months_covered": 1,
-          "transaction_count": 9,
-          "overall": 2078,
-          "rows": [
-            {
-              "group": "HOUSING",
-              "value": 1710,
-              "share_percent": 82.3
-            }
-          ],
-          "groups_left_out": 4,
-          "percent_of_income": 48.1
-        }
-      },
       {
         "tool": "plot_category_breakdown",
         "result": {
@@ -48,7 +15,7 @@
                 "period": "last_month",
                 "aggregate": "total",
                 "group_by": "parent_category",
-                "top_n": 7
+                "top_n": 8
               },
               "requested": {
                 "start": "2025-11-01",
@@ -59,6 +26,7 @@
                 "end": "2025-11-30"
               },
               "months_covered": 1,
+              "days_covered": 30,
               "transaction_count": 9,
               "overall": 2078,
               "rows": [
@@ -98,9 +66,9 @@
     ]
   },
   "visualizations": [
-    "./output/usr_i9j0k1l2_category_breakdown_2025-11.png"
+    "./output/usr_i9j0k1l2_category_breakdown_top8_2025-11.png"
   ],
   "cache_hit": false,
-  "latency_ms": 3747,
+  "latency_ms": 2501,
   "guardrail_flags": []
 }

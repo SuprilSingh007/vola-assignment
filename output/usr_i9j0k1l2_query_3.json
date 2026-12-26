@@ -1,6 +1,6 @@
 {
   "user_name": "Marcus Johnson",
-  "response": "Yes. Over **July–December 2025**, you had more income than spending each month, with total net savings of **$11,618**—an average of **$1,936.33 per month**. Your highest monthly savings were **$2,241 in November**, and your lowest were **$1,722 in July**. The chart below compares your income, spending, and net savings.",
+  "response": "Yes. From July through December 2025, your income exceeded your spending by **$11,618**—about **45.7%** of your income. Your net savings were positive in each of the six months.",
   "data_summary": {
     "today": "2025-12-31",
     "results": [
@@ -25,6 +25,7 @@
                 "end": "2025-12-31"
               },
               "months_covered": 6,
+              "days_covered": 184,
               "transaction_count": 14,
               "overall": 25446,
               "rows": [
@@ -98,6 +99,7 @@
                 "end": "2025-12-31"
               },
               "months_covered": 6,
+              "days_covered": 184,
               "transaction_count": 68,
               "overall": 13828,
               "rows": [
@@ -169,6 +171,7 @@
                 "end": "2025-12-31"
               },
               "months_covered": 6,
+              "days_covered": 184,
               "transaction_count": 82,
               "overall": 11618,
               "rows": [
@@ -227,10 +230,8 @@
         "result": {
           "query": {
             "metric": "net",
-            "period": "2025-07/2025-12",
-            "aggregate": "total",
-            "group_by": "month",
-            "sort": "by_name"
+            "period": "last_6_months",
+            "aggregate": "total"
           },
           "requested": {
             "start": "2025-07-01",
@@ -241,53 +242,11 @@
             "end": "2025-12-31"
           },
           "months_covered": 6,
+          "days_covered": 184,
           "transaction_count": 82,
           "overall": 11618,
-          "rows": [
-            {
-              "group": "2025-07",
-              "value": 1722
-            },
-            {
-              "group": "2025-08",
-              "value": 1751,
-              "change_from_previous_month": 29
-            },
-            {
-              "group": "2025-09",
-              "value": 1988,
-              "change_from_previous_month": 237
-            },
-            {
-              "group": "2025-10",
-              "value": 1951,
-              "change_from_previous_month": -37
-            },
-            {
-              "group": "2025-11",
-              "value": 2241,
-              "change_from_previous_month": 290
-            },
-            {
-              "group": "2025-12",
-              "value": 1965,
-              "change_from_previous_month": -276
-            }
-          ],
+          "rows": [],
           "groups_left_out": 0,
-          "highest": {
-            "groups": [
-              "2025-11"
-            ],
-            "value": 2241
-          },
-          "lowest": {
-            "groups": [
-              "2025-07"
-            ],
-            "value": 1722
-          },
-          "monthly_average": 1936.33,
           "percent_of_income": 45.7
         }
       }
@@ -297,6 +256,6 @@
     "./output/usr_i9j0k1l2_income_vs_expense_2025-07_2025-12.png"
   ],
   "cache_hit": true,
-  "latency_ms": 5488,
+  "latency_ms": 2958,
   "guardrail_flags": []
 }

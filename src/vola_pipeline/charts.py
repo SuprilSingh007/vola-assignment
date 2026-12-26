@@ -1,10 +1,11 @@
-"""The four chart tools.
+"""The four chart tools that the assessment lists, and one for any other query.
 
 Every number comes from `run_query`, so a chart can't disagree with the text next to it. Each
 function takes one user's rows and returns the file it wrote plus the numbers it drew. When there
 is nothing to draw it writes no file and explains why.
 """
 
+import hashlib
 import os
 import tempfile
 from datetime import date
@@ -16,9 +17,9 @@ from matplotlib.figure import Figure
 from pydantic import BaseModel, Field
 
 from vola_pipeline import drawing
-from vola_pipeline.arguments import CategoryText, PeriodText, ToolArguments
+from vola_pipeline.arguments import CategoryText, MonthsText, ToolArguments
 from vola_pipeline.operations import EmptyResult, Query, QueryResult, run_query
-from vola_pipeline.periods import DateRange, last_n_months, month_span
+from vola_pipeline.periods import DateRange, in_words, last_n_months
 
 MAX_MONTHS = 36
 # What each chart compares: horizontal or slices first, then the measure.
@@ -27,8 +28,10 @@ AXES = {
     "category_breakdown": ("parent category", "share of spending"),
     "income_vs_expense": ("month", "income, spending and net savings"),
     "top_subcategories": ("subcategory or merchant", "spending"),
+    "query": ("group", "value"),
 }
 ROLLING_MONTHS = 3
+MAX_BARS = 15
 
 
 class SpendingTrendArguments(ToolArguments):
@@ -39,7 +42,7 @@ class SpendingTrendArguments(ToolArguments):
 
 
 class CategoryBreakdownArguments(ToolArguments):
-    period: PeriodText = "last_3_months"
+    period: MonthsText = "last_3_months"
     top_n: int = Field(
         default=7,
         ge=1,
@@ -55,7 +58,7 @@ class IncomeVsExpenseArguments(ToolArguments):
 
 class TopSubcategoriesArguments(ToolArguments):
     parent_category: CategoryText = Field(description="Parent category, e.g. FOOD.")
-    period: PeriodText = "last_3_months"
+    period: MonthsText = "last_3_months"
     top_n: int = Field(default=5, ge=1, le=15, description="Number of bars.")
 
 
@@ -96,7 +99,7 @@ def plot_monthly_spending_trend(
         "Monthly spending"
         if category is None
         else f"Monthly {_readable(category).lower()} spending",
-        month_span(spending.covered),
+        in_words(spending.covered),
         [_month_label(month) for month in months],
         [row.value for row in spending.rows],
         [averages.get(month) for month in months],
@@ -132,9 +135,13 @@ def plot_category_breakdown(
     other = spending.overall - sum(row.value for row in spending.rows)
     if other > 0:
         slices.append(("Other", other, drawing.OTHER))
-        derived["Other"] = other
+        # Named, or the model lists these categories and then "other" on top of them.
+        shown = {row.group for row in spending.rows}
+        everything = run_query(rows, query.model_copy(update={"top_n": None}), today=today)
+        left_out = [row.group for row in everything.rows if row.group not in shown]
+        derived[f"Other: {', '.join(left_out)} together"] = other
     figure = drawing.donut_figure(
-        "Spending by category", month_span(spending.covered), slices, spending.overall
+        "Spending by category", in_words(spending.covered), slices, spending.overall
     )
     option = _unless_default(arguments, "top_n", f"top{arguments.top_n}")
     return ChartResult(
@@ -163,7 +170,7 @@ def plot_income_vs_expense(
     months = [row.group for row in net.rows]
     figure = drawing.income_expense_figure(
         "Income vs. expenses",
-        month_span(net.covered),
+        in_words(net.covered),
         [_month_label(month) for month in months],
         _values(income, months),
         _values(spending, months),
@@ -221,7 +228,7 @@ def plot_top_subcategories(
     scope = f"  ·  top {shown} of {total}" if total > shown else ""
     figure = drawing.ranked_bars_figure(
         f"{_readable(category)} spending by {kind}",
-        f"{month_span(covered)}  ·  {drawing.money(overall)} in total{scope}",
+        f"{in_words(covered)}  ·  {drawing.money(overall)} in total{scope}",
         bars,
     )
     option = _unless_default(arguments, "top_n", f"top{arguments.top_n}")
@@ -230,6 +237,75 @@ def plot_top_subcategories(
         path=_save(figure, rows, output_dir, name, covered, category, option),
         data={"spending": spending},
     )
+
+
+def plot_query(rows: pd.DataFrame, query: Query, *, today: date, output_dir: Path) -> ChartResult:
+    """A chart of any grouped query, for questions that the four charts above don't cover."""
+    name = "query"
+    if query.group_by is None:
+        raise ValueError("a chart needs a query with groups")
+    by_month = query.group_by == "month"
+    if query.group_by == "day_of_week" and query.sort is None:
+        query = query.model_copy(update={"sort": "by_name"})  # Monday to Sunday
+    if not by_month:
+        query = query.model_copy(update={"top_n": min(query.top_n or MAX_BARS, MAX_BARS)})
+    result = run_query(rows, query, today=today)
+    if result.covered is None or result.empty is not None:
+        return ChartResult(chart=name, data={"result": result}, empty=result.empty)
+
+    readable = query.group_by in ("parent_category", "subcategory")
+    bars = [
+        (
+            _month_label(row.group)
+            if by_month
+            else _readable(row.group)
+            if readable
+            else row.group,
+            row.value,
+        )
+        for row in result.rows
+    ]
+    draw = drawing.columns_figure if by_month else drawing.ranked_bars_figure
+    shown = [in_words(result.covered, exact=query.has_exact_days), *_filters_in_words(query)]
+    if result.groups_left_out:
+        shown.append(f"{len(bars)} of {len(bars) + result.groups_left_out}")
+    figure = draw(
+        _query_title(query), "  ·  ".join(shown), bars, dollars=query.aggregate != "count"
+    )
+    # The filters can hold a merchant's name, which may not be in a file name. A fingerprint of the
+    # query still gives every different chart its own file.
+    fingerprint = hashlib.sha256(query.model_dump_json().encode()).hexdigest()[:8]
+    return ChartResult(
+        chart=name,
+        path=_save(
+            figure, rows, output_dir, name, result.covered, f"by_{query.group_by}", fingerprint
+        ),
+        data={"result": result},
+    )
+
+
+def _query_title(query: Query) -> str:
+    measure = {
+        "total": "",
+        "count": "number of transactions: ",
+        "average": "average ",
+        "median": "median ",
+        "monthly_average": "average monthly ",
+    }[query.aggregate]
+    categories = " and ".join(map(_readable, query.categories)).lower()
+    about = " ".join(filter(None, [categories, query.metric]))
+    group = (query.group_by or "").removeprefix("parent_").replace("_", " ")
+    title = f"{measure}{about} by {group}"
+    return title[0].upper() + title[1:]
+
+
+def _filters_in_words(query: Query) -> list[str]:
+    filters = [query.merchant, query.days and f"{query.days} only"]
+    if query.min_amount is not None:
+        filters.append(f"{drawing.money(query.min_amount)} or more")
+    if query.max_amount is not None:
+        filters.append(f"{drawing.money(query.max_amount)} or less")
+    return [each for each in filters if each]
 
 
 def _months_back(months: int, today: date) -> str:

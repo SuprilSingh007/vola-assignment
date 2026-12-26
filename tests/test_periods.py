@@ -6,6 +6,7 @@ from vola_pipeline.periods import (
     DateRange,
     Period,
     calendar_month,
+    in_words,
     last_month,
     last_n_months,
     parse_period,
@@ -135,3 +136,33 @@ def test_intersect() -> None:
     # Sharing a single day still counts, because both ends are included.
     assert DateRange(date(2025, 4, 1), FIRST).intersect(data) == DateRange(FIRST, FIRST)
     assert calendar_month(2025, 4).intersect(data) is None
+
+
+def test_exact_days() -> None:
+    assert parse_period("2025-11-14") == DateRange(date(2025, 11, 14), date(2025, 11, 14))
+    assert parse_period("2025-11-10/2025-12-05") == DateRange(date(2025, 11, 10), date(2025, 12, 5))
+
+
+@pytest.mark.parametrize(
+    "text", ["2025-02-30", "2025-11-20/2025-11-10", "2025-11-10/2025-12", "2025-11/2025-12-10"]
+)
+def test_impossible_or_mixed_days_are_refused(text: str) -> None:
+    with pytest.raises(ValueError):
+        parse_period(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "exact", "words"),
+    [
+        ("2025-11", False, "November 2025"),
+        ("2025-10/2025-12", False, "October to December 2025"),
+        ("2025-11-14", True, "14 November 2025"),
+        ("2025-11-10/2025-12-05", True, "10 November 2025 to 5 December 2025"),
+    ],
+)
+def test_periods_in_words(text: str, exact: bool, words: str) -> None:
+    period = parse_period(text)
+
+    assert isinstance(period, DateRange)
+    assert period.is_whole_months is not exact
+    assert in_words(period, exact=exact) == words

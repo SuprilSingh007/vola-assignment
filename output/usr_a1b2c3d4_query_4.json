@@ -1,6 +1,6 @@
 {
   "user_name": "Jose BazBaz",
-  "response": "You spent **$12 on food** over the last 3 months (October–December 2025): **$7 on fast food** and **$5 on coffee**, across 2 transactions. The chart below breaks it down.\n\nNote: your food spending for October to December 2025 rests on only 2 transactions, which is too few to show a pattern.",
+  "response": "You spent **$12 on food** over the last three months (October–December 2025): **$7 on fast food** and **$5 on coffee**. The chart shows the breakdown.\n\nNote: your food spending for October to December 2025 rests on only 2 transactions, which is too few to show a pattern.",
   "data_summary": {
     "today": "2025-12-31",
     "results": [
@@ -27,6 +27,7 @@
                 "end": "2025-12-31"
               },
               "months_covered": 3,
+              "days_covered": 92,
               "transaction_count": 2,
               "overall": 12,
               "rows": [
@@ -54,7 +55,7 @@
     "./output/usr_a1b2c3d4_top_subcategories_FOOD_2025-10_2025-12.png"
   ],
   "cache_hit": true,
-  "latency_ms": 4502,
+  "latency_ms": 2643,
   "guardrail_flags": [
     "insufficient_data"
   ]

@@ -1,6 +1,6 @@
 {
   "user_name": "Jose BazBaz",
-  "response": "Your spending was **$2,680 in December 2025**, down from **$3,099 in November**. Across **July–December 2025**, spending totaled **$15,835**. November was your highest-spending month (**$3,099**), and July was your lowest (**$2,187**).\n\nThe chart below shows your monthly spending trend and 3-month average.",
+  "response": "Your spending trend over the last six months (July–December 2025): you spent the most in **November, $3,099**, and the least in **July, $2,187**. Spending rose from July through September, dipped slightly in October, rose to a six-month high in November, then fell to **$2,680** in December. The chart shows the monthly trend and 3-month average.",
   "data_summary": {
     "today": "2025-12-31",
     "results": [
@@ -25,6 +25,7 @@
                 "end": "2025-12-31"
               },
               "months_covered": 6,
+              "days_covered": 184,
               "transaction_count": 67,
               "overall": 15835,
               "rows": [
@@ -97,6 +98,6 @@
     "./output/usr_a1b2c3d4_monthly_spending_trend_2025-07_2025-12.png"
   ],
   "cache_hit": true,
-  "latency_ms": 4945,
+  "latency_ms": 3065,
   "guardrail_flags": []
 }

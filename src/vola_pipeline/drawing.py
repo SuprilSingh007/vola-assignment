@@ -109,11 +109,36 @@ def donut_figure(
     return figure
 
 
-def ranked_bars_figure(title: str, subtitle: str, bars: Sequence[tuple[str, float]]) -> Figure:
+def columns_figure(
+    title: str, subtitle: str, columns: Sequence[tuple[str, float]], *, dollars: bool = True
+) -> Figure:
+    """Upright bars, for a value in every month."""
+    figure, axes = _canvas(title, subtitle)
+    names, values = [name for name, _ in columns], [value for _, value in columns]
+    drawn = axes.bar(range(len(values)), values, width=0.55, color=BLUE, zorder=2)
+    if len(values) <= 12:  # with more, the labels would overlap
+        axes.bar_label(drawn, [_plain(_label(value, dollars)) for value in values], padding=4)
+    _month_axis(axes, names)
+    if not dollars:
+        axes.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
+    axes.axhline(0, color=BASELINE, linewidth=1)
+    axes.margins(y=0.12)
+    return figure
+
+
+def _label(value: float, dollars: bool) -> str:
+    return money(value) if dollars else f"{value:,.0f}"
+
+
+def ranked_bars_figure(
+    title: str, subtitle: str, bars: Sequence[tuple[str, float]], *, dollars: bool = True
+) -> Figure:
     figure, axes = _canvas(title, subtitle)
     y = range(len(bars))
     drawn = axes.barh(y, [value for _, value in bars], height=0.4, color=BLUE, zorder=2)
-    axes.bar_label(drawn, [_plain(money(value)) for _, value in bars], padding=6, color=INK)
+    axes.bar_label(
+        drawn, [_plain(_label(value, dollars)) for _, value in bars], padding=6, color=INK
+    )
     axes.set_yticks(y, [_plain(name) for name, _ in bars])
     axes.set_ylim(max(len(bars), 3) - 0.5, -0.5)  # largest on top; a lone bar stays thin
     axes.margins(x=0.12)

@@ -1,9 +1,49 @@
 {
   "user_name": "Sarah Collins",
-  "response": "You spent the most on **housing** in November 2025: **$2,170**. Your total spending that month was **$3,241**.",
+  "response": "Last month (November 2025), your biggest expense was **rent: $2,100**. Overall, you spent the most in **Housing: $2,170**.",
   "data_summary": {
     "today": "2025-12-31",
     "results": [
+      {
+        "tool": "query_transactions",
+        "result": {
+          "chart": "query",
+          "data": {
+            "result": {
+              "query": {
+                "metric": "spending",
+                "period": "last_month",
+                "aggregate": "total",
+                "group_by": "subcategory",
+                "sort": "largest_first",
+                "top_n": 1
+              },
+              "requested": {
+                "start": "2025-11-01",
+                "end": "2025-11-30"
+              },
+              "covered": {
+                "start": "2025-11-01",
+                "end": "2025-11-30"
+              },
+              "months_covered": 1,
+              "days_covered": 30,
+              "transaction_count": 12,
+              "overall": 3241,
+              "rows": [
+                {
+                  "group": "RENT_HOUSING",
+                  "value": 2100,
+                  "share_percent": 64.8
+                }
+              ],
+              "groups_left_out": 9,
+              "percent_of_income": 68.4
+            }
+          },
+          "derived": {}
+        }
+      },
       {
         "tool": "plot_category_breakdown",
         "result": {
@@ -15,7 +55,7 @@
                 "period": "last_month",
                 "aggregate": "total",
                 "group_by": "parent_category",
-                "top_n": 8
+                "top_n": 7
               },
               "requested": {
                 "start": "2025-11-01",
@@ -26,6 +66,7 @@
                 "end": "2025-11-30"
               },
               "months_covered": 1,
+              "days_covered": 30,
               "transaction_count": 12,
               "overall": 3241,
               "rows": [
@@ -63,26 +104,24 @@
                   "group": "ENTERTAINMENT",
                   "value": 49,
                   "share_percent": 1.5
-                },
-                {
-                  "group": "FOOD",
-                  "value": 7,
-                  "share_percent": 0.2
                 }
               ],
-              "groups_left_out": 0,
+              "groups_left_out": 1,
               "percent_of_income": 68.4
             }
           },
-          "derived": {}
+          "derived": {
+            "Other: FOOD together": 7.0
+          }
         }
       }
     ]
   },
   "visualizations": [
-    "./output/usr_e5f6g7h8_category_breakdown_top8_2025-11.png"
+    "./output/usr_e5f6g7h8_query_by_subcategory_ac2b6a98_2025-11.png",
+    "./output/usr_e5f6g7h8_category_breakdown_2025-11.png"
   ],
   "cache_hit": false,
-  "latency_ms": 3600,
+  "latency_ms": 3260,
   "guardrail_flags": []
 }

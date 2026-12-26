@@ -71,7 +71,12 @@ def test_mock_mode_has_its_own_judge() -> None:
 
 
 def test_the_correction_names_every_problem() -> None:
-    text = correction([Problem("number", "$2,402"), Problem("extreme", "$3,241 as the lowest")])
+    text = correction(
+        [
+            Problem("number", "$2,402"),
+            Problem("extreme", "$3,241 as the lowest"),
+        ]
+    )
 
     assert "- $2,402: not in any tool result." in text
     assert "- $3,241 as the lowest: the tool results show a different one." in text
@@ -114,6 +119,7 @@ def test_one_transaction_is_not_called_transactions() -> None:
         {"subcategory": "RENT", "period": "last_month"},  # one rent payment is complete
         {"metric": "income", "period": "last_month"},
         {"merchant": "Airbnb", "period": "all"},
+        {"min_amount": 325, "parent_category": "TRAVEL", "period": "all"},
     ],
 )
 def test_other_results_need_no_note(

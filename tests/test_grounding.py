@@ -1,3 +1,5 @@
+import json
+from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
 
@@ -5,8 +7,9 @@ import pandas as pd
 import pytest
 
 from tests.helpers import JOSE, MARCUS, SARAH, TODAY, WORKBOOK, make_rows
+from vola_pipeline.calculator import known_numbers
 from vola_pipeline.data import load_transactions
-from vola_pipeline.grounding import Problem, find_problems
+from vola_pipeline.grounding import Problem, find_problems, numbers_in
 from vola_pipeline.operations import Query, run_query
 from vola_pipeline.plain_answer import describe, key_figures
 from vola_pipeline.profile import build_profile
@@ -228,6 +231,7 @@ def test_a_month_from_the_question_can_be_named(sarah: UserScope) -> None:
         ("A $9,999 trip may be too much.", True),
         ("If you have at least $9,999 saved, yes.", True),
         ("Your surplus is well below $9,999.", True),
+        ("Your goal is $9,999.", True),
         ("No, you did not spend $9,999.", True),
         ("Your total was $28,642, not $9,999.", True),
         ("That wasn\u2019t $9,999.", True),
@@ -386,3 +390,114 @@ def test_the_year_ends_correctly() -> None:
 
     assert problems(scope, "I can't predict January 2025.") == []
     assert problems(scope, "I can't predict January 2026.") == ["January 2026"]
+
+
+# Calculations
+
+
+def calculation(
+    scope: UserScope,
+    operation: str,
+    *values: float,
+    known: Iterable[ToolOutcome],
+    question: str = "",
+) -> ToolOutcome:
+    results = [outcome.result for outcome in known if outcome.result]
+    outcome = run_tool(
+        scope,
+        "calculate",
+        json.dumps({"operation": operation, "values": values}),
+        output_dir=Path(),
+        known=known_numbers(results, build_profile(scope), numbers_in(question)),
+    )
+    assert outcome.error is None, outcome.error
+    return outcome
+
+
+@pytest.mark.parametrize("values", [(20, 1758), (1758, 20)])
+def test_a_calculated_amount_is_grounded(sarah: UserScope, values: tuple[float, float]) -> None:
+    question = "If I cut travel by 20%, how much would I save?"
+    travel = query(sarah, parent_category="TRAVEL", period="all")
+    saved = calculation(sarah, "percent_of", *values, known=[travel], question=question)
+    answer = "Cutting 20% of your $1,758 for travel would save $351.60, or about $352."
+
+    assert problems(sarah, answer, travel, saved, question=question) == []
+    assert problems(sarah, answer, travel, question=question) == ["$351.60", "$352", "20%"]
+    assert problems(sarah, "You would save $361.", travel, saved) == ["$361"]
+
+
+def test_a_calculated_percentage_is_not_an_amount(sarah: UserScope) -> None:
+    months = query(sarah, group_by="month")
+    change = calculation(sarah, "change_percent", 4864, 5567, known=[months])
+
+    assert problems(sarah, "That is 14.5% more, or about 13% more.", months, change) == ["13%"]
+    assert problems(sarah, "That is $14.50 more.", months, change) == ["$14.50"]
+    # A dash without spaces doesn't make a date of it.
+    assert problems(sarah, "You spent more in December 2025\u201414.5%.", months, change) == []
+
+
+def test_time_until_a_goal(sarah: UserScope) -> None:
+    question = "I want to save $5,000 in 10 months. How long will it take?"
+    average = query(sarah, metric="net", aggregate="monthly_average", period="all")
+    months = calculation(sarah, "divide", 5000, 217.25, known=[average], question=question)
+
+    def check(answer: str) -> list[str]:
+        return problems(sarah, answer, average, months, question=question)
+
+    assert check("At $217.25 a month, $5,000 takes 23.01 months, so 24 full months.") == []
+    assert check("Your goal of saving $5,000 in 10 months takes about 23 months.") == []
+    assert check("It takes 26 months.") == ["26 months"]
+
+
+def test_a_calculation_does_not_prove_what_the_user_said(sarah: UserScope) -> None:
+    question = "I spent $9,999 on rent. What is that per month over 12 months?"
+    monthly = calculation(sarah, "divide", 9999, 12, known=[], question=question)
+    same = calculation(sarah, "add", 9998, 1, known=[], question="$9,999, $9,998 and 1")
+
+    def check(answer: str, *outcomes: ToolOutcome) -> list[str]:
+        return problems(sarah, answer, *outcomes, question=question)
+
+    assert check("Dividing $9,999 by 12 gives $833.25.", monthly) == []
+    assert check("You spent $9,999, which is $833.25 a month.", monthly) == ["$9,999"]
+    assert check("Your rent was about $9,999.", monthly) == ["$9,999"]
+    assert check("You spent $9,999.", same) == ["$9,999"]
+
+
+def test_only_small_plain_numbers_are_taken_from_the_question(sarah: UserScope) -> None:
+    question = "I spent 9999 on 40 trips, right?"
+
+    assert problems(sarah, "You spent 9999.", question=question) == ["9999"]
+    assert problems(sarah, "I can't tell for 40 trips.", question=question) == []
+
+
+def test_limits_on_the_amount_can_be_named(sarah: UserScope) -> None:
+    over = query(sarah, aggregate="count", min_amount=501)
+    count = over.result.overall  # type: ignore[union-attr]
+
+    assert problems(sarah, f"You made {count} purchases over $500.", over) == []
+    assert problems(sarah, "You spent $500.", over) == ["$500"]
+    assert problems(sarah, "You made 3 purchases over $700.", over)[0] == "$700"
+
+
+def test_the_number_of_days_is_known(sarah: UserScope) -> None:
+    december = query(sarah, period="2025-12")
+    per_day = calculation(sarah, "divide", 5567, 31, known=[december])
+
+    assert problems(sarah, "That is $179.58 a day over 31 days.", december, per_day) == []
+
+
+@pytest.mark.parametrize(
+    ("question", "numbers"),
+    [
+        ("Cut 20% of it", [20, 0.2, 80]),
+        ("Save $10k by June 2025", [10_000]),
+        ("Save $1.5 million", [1_500_000]),
+        ("10,000 dollars in 5 years", [10_000, 5]),
+        ("half of it, or a third", [50, 0.5, 2, pytest.approx(33.33, abs=0.01), 1 / 3, 3]),
+        ("ten months at double the rate", [10, 2]),
+        ("How much on 14 November 2025?", []),
+        ("How am I doing?", []),
+    ],
+)
+def test_numbers_in_the_question(question: str, numbers: list[float]) -> None:
+    assert numbers_in(question) == numbers

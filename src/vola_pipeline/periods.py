@@ -7,8 +7,9 @@ Periods are whole calendar months counted back from `today`, as the spec defines
 
 So with today = 31 December 2025, last_month is November and last_3_months is October-December.
 
-Beyond the spec's four names, a period can be one month ("2025-03") or a run of months
-("2025-06/2025-08", the ISO 8601 way to write an interval), for questions that name a month.
+Beyond the spec's four names, a period can be one month ("2025-03"), a run of months
+("2025-06/2025-08", the ISO 8601 way to write an interval), one day ("2025-11-14") or a run of days
+("2025-11-10/2025-11-20"), for questions that name one.
 """
 
 import re
@@ -16,6 +17,8 @@ from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import StrEnum
+
+DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 
 
 class Period(StrEnum):
@@ -41,6 +44,10 @@ class DateRange:
         start, end = max(self.start, other.start), min(self.end, other.end)
         return DateRange(start, end) if start <= end else None
 
+    @property
+    def is_whole_months(self) -> bool:
+        return self.start.day == 1 and (self.end + timedelta(days=1)).day == 1
+
 
 def calendar_month(year: int, month: int) -> DateRange:
     """One full month, for questions such as "in March 2025"."""
@@ -61,9 +68,12 @@ def last_n_months(months: int, today: date) -> DateRange:
     return DateRange(date(first // 12, first % 12 + 1, 1), today)
 
 
-def month_span(period: DateRange) -> str:
-    """A period of whole months in words, such as "October to December 2025"."""
+def in_words(period: DateRange, *, exact: bool = False) -> str:
+    """A period as "October to December 2025", or `exact` with its days."""
     start, end = period.start, period.end
+    if exact:
+        last = f"{end.day} {end:%B %Y}"
+        return last if start == end else f"{start.day} {start:%B %Y} to {last}"
     if (start.year, start.month) == (end.year, end.month):
         return f"{end:%B %Y}"
     if start.year == end.year:
@@ -72,13 +82,19 @@ def month_span(period: DateRange) -> str:
 
 
 def parse_period(text: str) -> Period | DateRange:
-    """Read a period name, "YYYY-MM" or "YYYY-MM/YYYY-MM". Raises ValueError for anything else."""
+    """Read a period name, months or days, as described above, or raise ValueError."""
     if text in list(Period):
         return Period(text)
+    if days := re.fullmatch(rf"({DAY})(?:/({DAY}))?", text):
+        start = date.fromisoformat(days[1])
+        return DateRange(start, date.fromisoformat(days[2]) if days[2] else start)
     match = re.fullmatch(r"([0-9]{4})-([0-9]{2})(?:/([0-9]{4})-([0-9]{2}))?", text)
     if match is None:
         names = ", ".join(Period)
-        raise ValueError(f"period must be one of {names}, or YYYY-MM, or YYYY-MM/YYYY-MM")
+        raise ValueError(
+            f"period must be one of {names}, or YYYY-MM, or YYYY-MM/YYYY-MM, "
+            "or YYYY-MM-DD, or YYYY-MM-DD/YYYY-MM-DD"
+        )
     year, month, end_year, end_month = match.groups()
     first = calendar_month(int(year), int(month))
     if end_year is None:

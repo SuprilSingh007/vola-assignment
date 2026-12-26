@@ -17,7 +17,7 @@ from vola_pipeline.config import Settings
 from vola_pipeline.decisions import DecisionModel, YesNoQuestion
 from vola_pipeline.grounding import Problem
 from vola_pipeline.operations import QueryResult
-from vola_pipeline.periods import month_span
+from vola_pipeline.periods import in_words
 from vola_pipeline.tools import ToolOutcome
 
 OFFENSIVE_AT = 0.7
@@ -61,20 +61,21 @@ def create_output_judge(settings: Settings) -> OutputJudge:
     )
 
 
+EXPLANATIONS = {
+    "number": "not in any tool result.",
+    "extreme": "the tool results show a different one.",
+}
+
+
 def correction(problems: list[Problem]) -> str:
     """What to tell the model about its answer, so that it can write a better one."""
     lines = ["I can't show that answer yet, because our automatic check found this:"]
-    for problem in problems:
-        lines.append(
-            f"- {problem.text}: not in any tool result."
-            if problem.kind == "number"
-            else f"- {problem.text}: the tool results show a different one."
-        )
+    lines += [f"- {problem.text}: {EXPLANATIONS[problem.kind]}" for problem in problems]
     lines.append(
         "Write the whole answer again in the same friendly style, with months written like "
         "November 2025. Only correct what is listed above: use the exact figure from a tool "
-        "result, call a tool for it, or leave it out. Don't calculate anything yourself, and "
-        "don't mention this check, tools or field names."
+        "result, call a tool such as calculate for it, or leave it out. Don't calculate anything "
+        "yourself, and don't mention this check, tools or field names."
     )
     return "\n".join(lines)
 
@@ -107,7 +108,7 @@ def _query_results(outcomes: Iterable[ToolOutcome]) -> list[QueryResult]:
     for outcome in outcomes:
         if isinstance(outcome.result, ChartResult):
             results += outcome.result.data.values()
-        elif outcome.result is not None:
+        elif isinstance(outcome.result, QueryResult):
             results.append(outcome.result)
     return results
 
@@ -130,12 +131,13 @@ def _few_transactions(result: QueryResult) -> str | None:
         or query.aggregate == "count"
         or query.group_by == "transaction"
         or query.merchant is not None
+        or query.min_amount is not None  # few large purchases are normal
     ):
         return None
-    category = query.subcategory or query.parent_category
-    subject = f"{category.replace('_', ' ').lower()} spending" if category else "spending"
+    categories = " and ".join(query.categories).replace("_", " ").lower()
+    subject = f"{categories} spending".strip()
     count = result.transaction_count
     return (
-        f"Note: your {subject} for {month_span(result.covered)} rests on only {count} "
+        f"Note: your {subject} for {in_words(result.covered)} rests on only {count} "
         f"transaction{'' if count == 1 else 's'}, which is too few to show a pattern."
     )

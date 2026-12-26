@@ -459,6 +459,43 @@ def test_the_answer_can_name_the_month_that_was_asked_about(transactions: pd.Dat
     assert ask(transactions, llm, "What about March 2024?")["guardrail_flags"] == []
 
 
+def test_a_calculation_uses_results_and_the_question(transactions: pd.DataFrame) -> None:
+    travel = {"metric": "spending", "period": "all", "parent_category": "TRAVEL"}
+    llm = ScriptedLLM(
+        calls((QUERY, travel)),
+        calls(("calculate", {"operation": "percent_of", "values": [20, 1918]})),
+        says("You would save $383.60."),
+    )
+    result = ask(transactions, llm, "If I cut travel by 20%, how much would I save?")
+
+    assert (result["response"], result["guardrail_flags"]) == ("You would save $383.60.", [])
+    calculated = result["data_summary"]["results"][1]["result"]
+    assert calculated["value"] == 383.6
+    assert calculated["inputs"][0] == {"value": 20.0, "source": "the user's question"}
+    assert calculated["inputs"][1]["source"].startswith("TRAVEL spending, May to December 2025")
+
+
+def test_a_calculation_can_use_a_result_from_the_same_round(transactions: pd.DataFrame) -> None:
+    both = calls(
+        (QUERY, SPENT_LAST_MONTH), ("calculate", {"operation": "add", "values": [3099, 12]})
+    )
+    llm = ScriptedLLM(both, says("That is $3,111."))
+
+    assert ask(transactions, llm)["response"] == "That is $3,111."
+
+
+def test_a_calculation_with_an_invented_number_is_refused(transactions: pd.DataFrame) -> None:
+    llm = ScriptedLLM(
+        calls((QUERY, SPENT_LAST_MONTH)),
+        calls(("calculate", {"operation": "add", "values": [3099, 5000]})),
+        says("You spent $3,099."),
+    )
+    result = ask(transactions, llm)
+
+    assert "5000 is not in any tool result" in llm.tool_results[1]["error"]["message"]
+    assert len(result["data_summary"]["results"]) == 1
+
+
 def test_a_wrong_lowest_month_is_corrected(transactions: pd.DataFrame) -> None:
     llm = ScriptedLLM(
         calls(("plot_monthly_spending_trend", {})),
@@ -601,8 +638,8 @@ def test_reaching_a_limit_leads_to_the_figures(
 
 def test_the_oldest_questions_are_dropped_to_fit_the_budget(transactions: pd.DataFrame) -> None:
     llm = ScriptedLLM(says("Yes."))
-    # The instructions and tools alone need about 3,500 tokens of the 4,500 for the start.
-    pipeline = limited(transactions, llm, token_budget=18_000)
+    # The instructions and tools alone need about 4,700 tokens of the 5,700 for the start.
+    pipeline = limited(transactions, llm, token_budget=22_800)
     results = [pipeline.run(JOSE, f"Question {n} " + "x" * 280) for n in range(12)]
     _, history, _ = llm.conversations[-1]
 

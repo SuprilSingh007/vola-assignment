@@ -15,6 +15,7 @@ from vola_pipeline.tools import ToolOutcome, run_tool, tool_definitions
 
 OUTPUT = Path("output")  # every test runs in its own temporary folder
 QUERY = "query_transactions"
+CALCULATE = "calculate"
 TREND = "plot_monthly_spending_trend"
 CATEGORIES = "plot_category_breakdown"
 INCOME = "plot_income_vs_expense"
@@ -23,6 +24,7 @@ TOP = "plot_top_subcategories"
 # One working call for each tool, without a user_id.
 CALLS: dict[str, dict[str, Any]] = {
     QUERY: {"metric": "spending", "period": "all", "group_by": "merchant"},
+    CALCULATE: {"operation": "add", "values": [12, 365]},
     TREND: {},
     CATEGORIES: {},
     INCOME: {},
@@ -221,3 +223,26 @@ def test_definitions_are_plain_json_and_hold_no_user_data() -> None:
 
 def test_no_tool_takes_the_user_id_as_an_argument() -> None:
     assert all("user_id" not in tool.arguments.model_fields for tool in tools._TOOLS.values())
+
+
+# A chart of any query
+
+
+def test_a_query_can_draw_its_result(jose: UserScope) -> None:
+    query = {"metric": "spending", "period": "all", "group_by": "weekend_or_weekday"}
+    plain, drawn = call(jose, QUERY, query), call(jose, QUERY, {**query, "chart": True})
+
+    assert isinstance(plain.result, QueryResult)
+    assert isinstance(drawn.result, ChartResult)
+    assert drawn.result.path is not None
+    assert Path(drawn.result.path).name.startswith(f"{JOSE}_query_by_weekend_or_weekday_")
+    assert [row.value for row in drawn.result.data["result"].rows] == [
+        row.value for row in plain.result.rows
+    ]
+
+
+def test_a_chart_without_groups_is_explained(jose: UserScope) -> None:
+    outcome = call(jose, QUERY, {"metric": "spending", "period": "all", "chart": True})
+
+    assert outcome.error is not None
+    assert "chart needs a group_by" in outcome.error.message

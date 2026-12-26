@@ -406,3 +406,108 @@ def test_other_results_have_no_monthly_figures(query: dict[str, Any]) -> None:
 )
 def test_share_of_income(query: dict[str, Any], percent: float | None) -> None:
     assert run(**query).percent_of_income == percent
+
+
+# --- Exact days, amounts, days of the week, median and several categories ---
+
+# 5 September 2025 is a Friday, the 20th a Saturday, 2 October a Thursday, 30 October a Thursday
+# and 10 December a Wednesday.
+
+
+def test_exact_days_include_both_ends() -> None:
+    result = run(period="2025-09-20/2025-10-30")
+
+    assert result.overall == 400
+    assert result.days_covered == 41
+    assert run(period="2025-09-20").overall == 50
+
+
+@pytest.mark.parametrize("query", [{"group_by": "month"}, {"aggregate": "monthly_average"}])
+def test_monthly_figures_need_whole_months(query: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="whole months"):
+        run(period="2025-09-20/2025-10-30", **query)
+
+    assert run(period="2025-09-01/2025-10-31", **query).overall is not None
+
+
+def test_a_few_days_have_no_share_of_income() -> None:
+    assert run(period="2025-10-01/2025-10-15").percent_of_income is None
+
+
+@pytest.mark.parametrize(
+    ("limits", "amounts"),
+    [
+        ({"min_amount": 100}, [100, 300]),
+        ({"min_amount": 101}, [300]),
+        ({"max_amount": 50}, [50, 50]),
+        ({"min_amount": 51, "max_amount": 100}, [60, 100]),
+        ({"metric": "income", "min_amount": 41}, [1000]),
+    ],
+)
+def test_limits_on_the_amount(limits: dict[str, Any], amounts: list[int]) -> None:
+    result = run(group_by="transaction", **limits)
+
+    assert sorted(row.value for row in result.rows) == amounts
+
+
+def test_nothing_within_the_limits_is_explained() -> None:
+    result = run(min_amount=5000)
+
+    assert result.empty is not None
+    assert result.empty.message == "None of the matching transactions is within those amounts."
+
+
+def test_net_has_no_limits() -> None:
+    with pytest.raises(ValidationError, match="spending or income"):
+        run(metric="net", min_amount=1)
+
+
+def test_weekends_and_weekdays() -> None:
+    assert run(days="weekends").overall == 50
+    assert run(days="weekdays").overall == 510
+    assert pairs(run(group_by="weekend_or_weekday")) == [("weekday", 510), ("weekend", 50)]
+
+
+def test_days_are_counted_for_averages() -> None:
+    whole = run(period="2025-10")
+    weekends = run(period="2025-10", days="weekdays")
+
+    assert (whole.days_covered, weekends.days_covered) == (31, 23)
+
+
+def test_no_match_on_those_days_is_explained() -> None:
+    result = run(subcategory="FUEL", days="weekends")
+
+    assert result.empty is not None
+    assert result.empty.message == "None of your transactions match those filters."
+
+
+def test_days_of_the_week_are_in_their_own_order() -> None:
+    assert pairs(run(group_by="day_of_week", sort="by_name")) == [
+        ("Wednesday", 60),
+        ("Thursday", 350),
+        ("Friday", 100),
+        ("Saturday", 50),
+    ]
+    assert run(group_by="day_of_week").rows[0].group == "Thursday"
+
+
+def test_median() -> None:
+    assert run(aggregate="median").overall == 60
+    assert run(aggregate="median", parent_category="FOOD", max_amount=99).overall == 50
+    assert run(aggregate="median", min_amount=60).overall == 100
+
+
+def test_several_categories_at_once() -> None:
+    both = run(parent_category=["food", "TRANSPORT"], aggregate="count")
+
+    assert both.overall == 4
+    assert both.query.categories == ["FOOD", "TRANSPORT"]
+    assert run(subcategory=["COFFEE", "FUEL_TRANSPORT"]).overall == 160
+    assert run(parent_category=["FOOD"]).overall == run(parent_category="FOOD").overall
+
+
+@pytest.mark.parametrize("categories", [[], ["FOOD"] * 21, [7], {"in": "FOOD"}])
+def test_other_kinds_of_categories_are_refused(categories: Any) -> None:
+    with pytest.raises(ValidationError):
+        run(parent_category=categories)

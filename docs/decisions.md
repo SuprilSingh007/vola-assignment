@@ -27,6 +27,18 @@ general query covers more questions than a set of narrow tools, and is safer tha
 SQL written by a model. The query has no user field, and the engine refuses rows from more than one
 user.
 
+**A calculator covers what no single query can** (`calculator.py`): sums and differences of two results,
+percentages, a yearly amount, or the months until a goal. The model names the operation and the numbers; it
+can't send a formula or code. Each number has to be in an earlier result, the profile or the question, so an
+invented one is refused. The result says where each number came from ("spending, 2025-11"), so a mix-up of
+two months shows. We considered letting the model write an expression such as `1918 * 0.2`, but then it could
+slip in any number, and we would need a parser.
+
+**The query also takes exact days, limits on the amount, weekdays or weekends, days of the week, the median
+and several categories.** Before this, 4 of 10 questions of this kind got a full answer. The others ended in
+plain figures or "I can't tell", never in a wrong number. Charts still need whole months, so that a file
+name can't stand for two different periods.
+
 **Results carry their own evidence.** Each result holds the numbers, the exact dates and the filters
 used. The same object goes to the model, to `data_summary` and to the hallucination check. Shares
 and averages are calculated here so that the model doesn't have to do arithmetic.
@@ -38,6 +50,10 @@ such category, income rather than spending) and name the nearest month that has 
 "Amazon Refund". The result lists the merchants it matched, so a match that is too wide is visible.
 
 ## Charts
+
+**Any query can be drawn** (`plot_query` in `charts.py`). The assessment lists four charts, but questions
+such as "weekends or weekdays?" fit none of them. Instead of a new chart for each kind of question, the
+model can ask for a picture of any grouped query: upright bars for months, ranked bars for everything else.
 
 **Charts use the same engine as the text** (`charts.py`), so a picture can't disagree with the
 words next to it. `drawing.py` only draws finished numbers. It uses matplotlib's `Figure` directly,
@@ -180,8 +196,8 @@ and takes about a millisecond.
 
 **The model's own arithmetic doesn't pass, even when it is right.** In our tests models wrote "$2,402
 above November" (it was $2,326) and "about $4,777 a month" (it was $4,774). So the tools supply the
-figures people ask for: the change from the month before, the monthly average and the share of income.
-The one exception is "other categories: $902", which can only mean the total minus the groups listed.
+figures people ask for most (the change from the month before, the monthly average and the share of
+income), and the calculator does the rest. The one exception is "other categories: $902", which can only mean the total minus the groups listed.
 
 **"Highest" and "lowest" are checked too**, because a real number can carry a false label. Claude Haiku
 called November Sarah's lowest month in 15 of 20 answers with our first prompt and in 5 of 60 with a
@@ -194,7 +210,8 @@ again. If the second answer fails too, the user gets the figures in sentences wr
 the last live test (116 answers from two models), 8 needed a correction and none failed twice.
 
 **Amounts from the question may be repeated but not confirmed.** "A $500 trip" and "not $9,999" pass;
-"you spent $9,999" doesn't, unless the data says so.
+"you spent $9,999" doesn't, unless the data says so. A calculation with the user's number doesn't change
+that.
 
 **The decision model checks every answer for offensive language.** It got 31 of 32 labelled answers
 right and blocked no civil ones, not even with shops such as Dick's Sporting Goods, which a word list
@@ -204,6 +221,11 @@ replaced by the plain figures.
 **Our code says when there is too little data**, so that it doesn't depend on the model. It adds a note
 when spending over several months rests on fewer than three transactions, and the reason and a better
 period when nothing was found. Both are flagged as `insufficient_data`.
+
+**We don't add a check for every mistake we see.** The number check is general. "Highest and lowest" is the
+one exception, because that mistake was frequent and could be measured. For the others we improve what the
+tools return: when a report counted two categories again under "other", we changed the label from "Other" to
+the names of the categories in it.
 
 **What these checks can't see:** a real number with a wrong description ("$2,122 on food" when it was
 housing), vague words such as "doubled", and small counts that the model made itself ("positive in four

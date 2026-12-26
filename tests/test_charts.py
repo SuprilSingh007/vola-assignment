@@ -2,7 +2,7 @@ import warnings
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pandas as pd
 import pytest
@@ -12,6 +12,7 @@ from tests.helpers import JOSE, MARCUS, SARAH, TODAY, WORKBOOK, make_rows
 from vola_pipeline import drawing
 from vola_pipeline.arguments import ToolArguments
 from vola_pipeline.charts import (
+    MAX_BARS,
     MAX_MONTHS,
     CategoryBreakdownArguments,
     ChartResult,
@@ -21,9 +22,11 @@ from vola_pipeline.charts import (
     plot_category_breakdown,
     plot_income_vs_expense,
     plot_monthly_spending_trend,
+    plot_query,
     plot_top_subcategories,
 )
 from vola_pipeline.data import load_transactions
+from vola_pipeline.operations import GroupBy, Query, run_query
 
 ROWS = make_rows(
     ("2025-08-05", 300, "GROCERIES_FOOD", "Trader Joe's"),
@@ -176,7 +179,7 @@ def test_small_categories_are_grouped_as_other(drawn: list[tuple[Any, ...]]) -> 
     _, _, slices, total = drawn[0]
     assert [(name, value) for name, value, _ in slices] == [("Food", 390), ("Other", 300)]
     assert total == 690
-    assert result.derived == {"Other": 300}
+    assert result.derived == {"Other: TRANSPORT, PETS together": 300}
 
 
 def test_no_other_slice_when_everything_is_shown(drawn: list[tuple[Any, ...]]) -> None:
@@ -386,3 +389,106 @@ def test_every_chart_renders_for_every_real_user(user_id: str) -> None:
 
     assert all(result.path and Path(result.path).stat().st_size > 10_000 for result in results)
     assert all(result.path and f"/{user_id}_" in result.path for result in results)
+
+
+@pytest.mark.parametrize("arguments", [CategoryBreakdownArguments, TopSubcategoriesArguments])
+def test_charts_need_whole_months(arguments: type[ToolArguments]) -> None:
+    given = {"parent_category": "FOOD"} if arguments is TopSubcategoriesArguments else {}
+
+    assert arguments.model_validate({**given, "period": "2025-10/2025-11"})
+    with pytest.raises(ValidationError, match="whole months"):
+        arguments.model_validate({**given, "period": "2025-11-10/2025-11-20"})
+
+
+# --- A chart of any query ---
+
+
+def chart_of(rows: pd.DataFrame = ROWS, **query: Any) -> ChartResult:
+    given = Query(**{"metric": "spending", "period": "all"} | query)
+    return plot_query(rows, given, today=TODAY, output_dir=OUTPUT)
+
+
+@pytest.mark.parametrize("aggregate", ["total", "count", "average", "median"])
+@pytest.mark.parametrize("group_by", [each for each in get_args(GroupBy) if each != "transaction"])
+def test_every_kind_of_query_can_be_drawn(group_by: str, aggregate: str) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = chart_of(group_by=group_by, aggregate=aggregate)
+
+    assert result.path is not None
+    assert Path(result.path).stat().st_size > 5_000
+    assert result.data["result"] == run_query(
+        ROWS, result.data["result"].query, today=TODAY
+    )  # the picture and the text use the same numbers
+
+
+def test_negative_months_can_be_drawn() -> None:
+    assert chart_of(metric="net", group_by="month").path is not None
+
+
+def test_different_queries_never_share_a_file() -> None:
+    queries: list[dict[str, Any]] = [
+        {"group_by": "merchant"},
+        {"group_by": "merchant", "min_amount": 50},
+        {"group_by": "merchant", "days": "weekends"},
+        {"group_by": "merchant", "period": "2025-08-01/2025-12-30"},
+        {"group_by": "merchant", "aggregate": "count"},
+        {"group_by": "day_of_week"},
+    ]
+    paths = [chart_of(**query).path for query in queries]
+
+    assert len(set(paths)) == len(paths)
+    assert chart_of(**queries[0]).path == paths[0]  # the same query uses the same file
+
+
+def test_a_merchant_filter_is_not_in_the_file_name() -> None:
+    path = chart_of(group_by="month", merchant="Trader Joe's").path
+
+    assert path is not None
+    assert "trader" not in path.lower()
+
+
+def test_the_title_and_subtitle_say_what_is_drawn(monkeypatch: pytest.MonkeyPatch) -> None:
+    drawn: list[tuple[Any, ...]] = []
+    original = drawing.ranked_bars_figure
+
+    def spy(*arguments: Any, **options: Any) -> Any:
+        drawn.append((*arguments, options))
+        return original(*arguments, **options)
+
+    monkeypatch.setattr(drawing, "ranked_bars_figure", spy)
+    chart_of(group_by="day_of_week", aggregate="average", parent_category=["FOOD", "PETS"])
+    chart_of(group_by="merchant", aggregate="count", min_amount=30, top_n=2, days="weekdays")
+
+    assert drawn[0][0] == "Average food and pets spending by day of week"
+    assert [name for name, _ in drawn[0][2]] == [
+        "Monday",
+        "Tuesday",
+        "Thursday",
+        "Friday",
+        "Sunday",
+    ]
+    assert drawn[1][0] == "Number of transactions: spending by merchant"
+    assert drawn[1][1] == "August to December 2025  ·  weekdays only  ·  $30 or more  ·  2 of 4"
+    assert drawn[1][3] == {"dollars": False}
+
+
+def test_a_long_list_is_cut() -> None:
+    rows = make_rows(*[("2025-12-01", n, "GENERAL_SHOPPING", f"Shop {n}") for n in range(1, 40)])
+    result = chart_of(rows, group_by="merchant", top_n=30).data["result"]
+
+    assert len(result.rows) == MAX_BARS
+    assert result.groups_left_out == 39 - MAX_BARS
+
+
+def test_nothing_to_draw_is_explained() -> None:
+    result = chart_of(group_by="merchant", min_amount=9999)
+
+    assert result.path is None
+    assert result.empty is not None
+    assert not OUTPUT.exists()
+
+
+def test_a_chart_needs_groups() -> None:
+    with pytest.raises(ValueError, match="groups"):
+        chart_of()

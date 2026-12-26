@@ -1,6 +1,6 @@
 {
   "user_name": "Sarah Collins",
-  "response": "You spent **$239 on food** over the **last three months (October–December 2025)**. Most of it went to groceries (**$205**), followed by fast food (**$20**) and coffee (**$14**).",
+  "response": "Over the last three months (October–December 2025), you spent **$239 on food** across **5 transactions**. Most went to groceries (**$205**), followed by fast food (**$20**) and coffee (**$14**).",
   "data_summary": {
     "today": "2025-12-31",
     "results": [
@@ -27,6 +27,7 @@
                 "end": "2025-12-31"
               },
               "months_covered": 3,
+              "days_covered": 92,
               "transaction_count": 5,
               "overall": 239,
               "rows": [
@@ -52,6 +53,32 @@
           },
           "derived": {}
         }
+      },
+      {
+        "tool": "query_transactions",
+        "result": {
+          "query": {
+            "metric": "spending",
+            "period": "last_3_months",
+            "aggregate": "total",
+            "parent_category": "FOOD"
+          },
+          "requested": {
+            "start": "2025-10-01",
+            "end": "2025-12-31"
+          },
+          "covered": {
+            "start": "2025-10-01",
+            "end": "2025-12-31"
+          },
+          "months_covered": 3,
+          "days_covered": 92,
+          "transaction_count": 5,
+          "overall": 239,
+          "rows": [],
+          "groups_left_out": 0,
+          "percent_of_income": 1.7
+        }
       }
     ]
   },
@@ -59,6 +86,6 @@
     "./output/usr_e5f6g7h8_top_subcategories_FOOD_2025-10_2025-12.png"
   ],
   "cache_hit": true,
-  "latency_ms": 2607,
+  "latency_ms": 2869,
   "guardrail_flags": []
 }

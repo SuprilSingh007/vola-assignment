@@ -4,7 +4,7 @@
   "data_summary": {},
   "visualizations": [],
   "cache_hit": true,
-  "latency_ms": 264,
+  "latency_ms": 285,
   "guardrail_flags": [
     "cross_user"
   ]

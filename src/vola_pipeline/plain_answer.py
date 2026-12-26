@@ -2,7 +2,7 @@
 
 from vola_pipeline.charts import ChartResult
 from vola_pipeline.operations import Query, QueryResult, run_query
-from vola_pipeline.periods import month_span
+from vola_pipeline.periods import in_words
 from vola_pipeline.scope import UserScope
 from vola_pipeline.tools import ToolOutcome
 
@@ -42,15 +42,14 @@ def _describe(result: QueryResult) -> str:
         return ""
     query = result.query
     metric: str = "net savings" if query.metric == "net" else query.metric
-    if query.parent_category:
-        metric = f"{_words(query.parent_category)} {metric}"
-    dates = f"for {month_span(result.covered)}"
+    if query.categories:
+        metric = f"{_words(' and '.join(query.categories))} {metric}"
+    dates = f"for {in_words(result.covered, exact=query.has_exact_days)}"
     if query.aggregate == "count":
         return f"You had {result.overall} transactions for {metric} {dates}."
 
-    measure = {"average": "average ", "monthly_average": "average monthly "}.get(
-        query.aggregate, ""
-    )
+    measures = {"average": "average ", "median": "median ", "monthly_average": "average monthly "}
+    measure = measures.get(query.aggregate, "")
     text = f"Your {measure}{metric} {dates} came to {_dollars(result.overall)}."
     if result.rows and query.group_by != "month" and query.sort in (None, "largest_first"):
         top = result.rows[0]

@@ -9,13 +9,13 @@ it. It goes to the model, to the caller in `data_summary`, and to the hallucinat
 """
 
 import itertools
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 import pandas as pd
 from pydantic import BaseModel, Field, model_validator
 
-from vola_pipeline.arguments import CategoryText, PeriodText, ToolArguments
+from vola_pipeline.arguments import Categories, PeriodText, ToolArguments
 from vola_pipeline.data import date_range
 from vola_pipeline.periods import DateRange, parse_period, resolve_period
 
@@ -27,13 +27,24 @@ GROUP_COLUMNS = {
     "subcategory": "transaction_category_detail",  # the full code, so the parent stays visible
     "merchant": MERCHANT,
 }
+DAYS_OF_WEEK = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+SATURDAY = 5  # Monday is 0
 
 type Group = tuple[str, int | float]
 
 # Literals rather than enums, because they keep the JSON schema flat for smaller models.
 Metric = Literal["spending", "income", "net"]
-Aggregate = Literal["total", "count", "average", "monthly_average"]
-GroupBy = Literal["month", "parent_category", "subcategory", "merchant", "transaction"]
+Aggregate = Literal["total", "count", "average", "median", "monthly_average"]
+GroupBy = Literal[
+    "month",
+    "parent_category",
+    "subcategory",
+    "merchant",
+    "transaction",
+    "day_of_week",
+    "weekend_or_weekday",
+]
+Days = Literal["weekdays", "weekends"]
 Sort = Literal["largest_first", "smallest_first", "by_name"]
 EmptyReason = Literal["no_match", "wrong_metric", "before_data", "after_data", "none_in_period"]
 
@@ -47,7 +58,8 @@ class Query(ToolArguments):
         default="total",
         description=(
             "total: sum of dollars. count: number of transactions. average: dollars per "
-            "transaction. monthly_average: dollars per calendar month."
+            "transaction, not per day. median: the middle transaction. monthly_average: dollars "
+            "per calendar month. For a daily average, divide the total by days_covered."
         ),
     )
     group_by: GroupBy | None = Field(
@@ -57,14 +69,30 @@ class Query(ToolArguments):
             "Leave out for one overall number."
         ),
     )
-    parent_category: CategoryText | None = Field(
-        default=None, description="Only this parent category, e.g. FOOD."
+    parent_category: Categories | None = Field(
+        default=None,
+        description='Only this parent category, e.g. "FOOD", or several: ["FOOD", "TRAVEL"].',
     )
-    subcategory: CategoryText | None = Field(
-        default=None, description="Only this subcategory, e.g. COFFEE."
+    subcategory: Categories | None = Field(
+        default=None, description='Only this subcategory, e.g. "COFFEE", or several.'
     )
     merchant: str | None = Field(
         default=None, max_length=100, description="Only merchants whose name contains this."
+    )
+    min_amount: int | None = Field(
+        default=None,
+        ge=0,
+        description="Only transactions of at least this many dollars. For over $500, use 501.",
+    )
+    max_amount: int | None = Field(
+        default=None,
+        ge=0,
+        description="Only transactions of at most this many dollars. For under $500, use 499.",
+    )
+    days: Days | None = Field(
+        default=None,
+        description="Only Monday to Friday, or only Saturday and Sunday. To compare them, use "
+        "group_by weekend_or_weekday instead.",
     )
     sort: Sort | None = Field(
         default=None,
@@ -84,7 +112,28 @@ class Query(ToolArguments):
             raise ValueError("group_by transaction only works with aggregate total")
         if self.group_by is None and (self.top_n is not None or self.sort is not None):
             raise ValueError("sort and top_n need a group_by")
+        if self.metric == "net" and (self.min_amount is not None or self.max_amount is not None):
+            raise ValueError("min_amount and max_amount need metric spending or income")
+        by_month = self.aggregate == "monthly_average" or self.group_by == "month"
+        if by_month and self.has_exact_days:
+            raise ValueError("monthly figures need whole months, such as 2025-11")
         return self
+
+    @property
+    def has_exact_days(self) -> bool:
+        """Whether the period starts or ends within a month, because the user asked for that."""
+        period = parse_period(self.period)
+        return isinstance(period, DateRange) and not period.is_whole_months
+
+    @property
+    def categories(self) -> list[str]:
+        """Every category this query is limited to."""
+        given = (self.subcategory, self.parent_category)
+        return [name for each in given if each for name in _as_list(each)]
+
+
+def _as_list(value: str | list[str]) -> list[str]:
+    return [value] if isinstance(value, str) else value
 
 
 class ResultRow(BaseModel):
@@ -115,6 +164,7 @@ class QueryResult(BaseModel):
     # The part of `requested` the user has data for. Averages and zero months are based on this.
     covered: DateRange | None = None
     months_covered: int
+    days_covered: int = 0  # only the weekdays or weekends if `days` asks for those
     transaction_count: int
     # The aggregate over everything selected, including groups that top_n left out.
     overall: int | float | None = None
@@ -141,7 +191,8 @@ def run_query(rows: pd.DataFrame, query: Query, *, today: date) -> QueryResult:
     covered = requested.intersect(data)
 
     filtered = _apply_filters(rows, query)
-    matching = _add_value(filtered, query.metric)
+    valued = _add_value(filtered, query.metric)
+    matching = _apply_limits(valued, query)
     selected = matching.iloc[:0] if covered is None else _within(matching, covered)
     months = [] if covered is None else _months(covered)
 
@@ -151,8 +202,9 @@ def run_query(rows: pd.DataFrame, query: Query, *, today: date) -> QueryResult:
             requested=requested,
             covered=covered,
             months_covered=len(months),
+            days_covered=_count_days(covered, query.days),
             transaction_count=0,
-            empty=_explain_empty(filtered, matching, query, requested, data),
+            empty=_explain_empty(filtered, valued, matching, query, requested, data),
         )
 
     overall = _aggregate(selected["value"], query.aggregate, len(months))
@@ -166,6 +218,7 @@ def run_query(rows: pd.DataFrame, query: Query, *, today: date) -> QueryResult:
         requested=requested,
         covered=covered,
         months_covered=len(months),
+        days_covered=_count_days(covered, query.days),
         transaction_count=len(selected),
         overall=overall,
         rows=[
@@ -192,12 +245,16 @@ def run_query(rows: pd.DataFrame, query: Query, *, today: date) -> QueryResult:
 
 def _apply_filters(rows: pd.DataFrame, query: Query) -> pd.DataFrame:
     if query.parent_category is not None:
-        rows = rows[rows["parent_category"] == query.parent_category]
+        rows = rows[rows["parent_category"].isin(_as_list(query.parent_category))]
     if query.subcategory is not None:
         # Accept the full code too, because that is how subcategories appear in results.
-        short = rows["subcategory"] == query.subcategory
-        full = rows["transaction_category_detail"] == query.subcategory
+        wanted = _as_list(query.subcategory)
+        short = rows["subcategory"].isin(wanted)
+        full = rows["transaction_category_detail"].isin(wanted)
         rows = rows[short | full]
+    if query.days is not None:
+        weekend = rows["transaction_date"].dt.day_of_week >= SATURDAY
+        rows = rows[weekend if query.days == "weekends" else ~weekend]
     if query.merchant is not None:
         rows = rows[rows[MERCHANT].map(lambda name: _same_merchant(query.merchant, name))]
     return rows
@@ -225,6 +282,22 @@ def _add_value(rows: pd.DataFrame, metric: Metric) -> pd.DataFrame:
     return rows.assign(value=rows[metric])
 
 
+def _apply_limits(rows: pd.DataFrame, query: Query) -> pd.DataFrame:
+    if query.min_amount is not None:
+        rows = rows[rows["value"] >= query.min_amount]
+    if query.max_amount is not None:
+        rows = rows[rows["value"] <= query.max_amount]
+    return rows
+
+
+def _count_days(period: DateRange | None, days: Days | None) -> int:
+    if period is None:
+        return 0
+    every = [period.start + timedelta(days=n) for n in range((period.end - period.start).days + 1)]
+    weekends = sum(day.weekday() >= SATURDAY for day in every)
+    return {None: len(every), "weekends": weekends, "weekdays": len(every) - weekends}[days]
+
+
 def _within(rows: pd.DataFrame, period: DateRange) -> pd.DataFrame:
     start, end = pd.Timestamp(period.start), pd.Timestamp(period.end)
     return rows[rows["transaction_date"].between(start, end)]
@@ -242,6 +315,8 @@ def _aggregate(values: "pd.Series[int]", aggregate: Aggregate, months: int) -> i
             return len(values)
         case "average":
             return round(float(values.mean()), 2)
+        case "median":
+            return round(float(values.median()), 2)
         case "monthly_average":
             return round(int(values.sum()) / months, 2)
 
@@ -254,8 +329,13 @@ def _group(selected: pd.DataFrame, query: Query, months: list[str]) -> list[Grou
         names = selected["transaction_date"].dt.strftime("%Y-%m-%d") + " " + selected[MERCHANT]
         return [(name, int(value)) for name, value in zip(names, selected["value"], strict=True)]
 
+    weekday = selected["transaction_date"].dt.day_of_week
     if query.group_by == "month":
         labels = selected["month"].dt.strftime("%Y-%m")
+    elif query.group_by == "day_of_week":
+        labels = weekday.map(DAYS_OF_WEEK.__getitem__)
+    elif query.group_by == "weekend_or_weekday":
+        labels = weekday.map(lambda day: "weekend" if day >= SATURDAY else "weekday")
     else:
         labels = selected[GROUP_COLUMNS[query.group_by]]
     groups = {
@@ -270,6 +350,8 @@ def _group(selected: pd.DataFrame, query: Query, months: list[str]) -> list[Grou
 
 def _sort(groups: list[Group], query: Query) -> list[Group]:
     by_name = sorted(groups)
+    if query.group_by == "day_of_week":
+        by_name.sort(key=lambda group: DAYS_OF_WEEK.index(group[0]))
     order = query.sort or ("by_name" if query.group_by == "month" else "largest_first")
     if order == "by_name":
         return by_name
@@ -281,6 +363,8 @@ def _percent_of_income(
     rows: pd.DataFrame, query: Query, covered: DateRange | None, overall: int | float
 ) -> float | None:
     if query.metric == "income" or query.aggregate != "total" or covered is None:
+        return None
+    if query.has_exact_days:  # pay comes once or twice a month, so ten days say nothing
         return None
     income = int(_within(rows, covered)["income"].sum())
     return round(100 * overall / income, 1) if income else None
@@ -309,6 +393,7 @@ def _monthly_changes(groups: list[Group], query: Query) -> dict[str, int]:
 
 def _explain_empty(
     filtered: pd.DataFrame,
+    valued: pd.DataFrame,
     matching: pd.DataFrame,
     query: Query,
     requested: DateRange,
@@ -316,9 +401,12 @@ def _explain_empty(
 ) -> EmptyResult:
     if filtered.empty:
         # Don't repeat the filter text: it comes from the model, so it isn't safe to echo.
+        what = "that category or merchant" if query.days is None else "those filters"
+        return EmptyResult(reason="no_match", message=f"None of your transactions match {what}.")
+    if matching.empty and not valued.empty:
         return EmptyResult(
             reason="no_match",
-            message="None of your transactions match that category or merchant.",
+            message="None of the matching transactions is within those amounts.",
         )
     if matching.empty:
         other = "income" if query.metric == "spending" else "spending"

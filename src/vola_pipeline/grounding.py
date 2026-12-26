@@ -6,7 +6,7 @@ Two checks:
     extremes   An amount or month called "highest" or "lowest" has to be exactly that.
 
 The model's own arithmetic doesn't pass, even when it is right, because we can't tell right from
-wrong without knowing what it meant to calculate. The tools supply the usual figures instead. The
+wrong without knowing what it meant to calculate. It can use the `calculate` tool instead. The
 one exception is "other categories: $902", which can only mean the total minus the groups listed.
 
 A number that exists but is described wrongly ("$2,122 on food" when it was housing) gets through.
@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal
 
+from vola_pipeline.calculator import PERCENTAGES, CalculationResult
 from vola_pipeline.charts import ROLLING_MONTHS, ChartResult
 from vola_pipeline.operations import QueryResult
 from vola_pipeline.periods import DateRange
@@ -61,7 +62,10 @@ class _Evidence:
     percents: set[float] = field(default_factory=set)
     # What is left of a total after its largest groups. Only for "other" and "the rest".
     rests: set[float] = field(default_factory=set)
+    numbers: set[float] = field(default_factory=set)  # calculated, such as 3.8 months
+    limits: set[float] = field(default_factory=set)  # "purchases over $500"
     asked: set[float] = field(default_factory=set)  # amounts in the question
+    used: set[float] = field(default_factory=set)  # what went into a calculation
     charts: set[str] = field(default_factory=set)
     transaction_counts: set[float] = field(default_factory=set)
     days: set[date] = field(default_factory=set)
@@ -86,9 +90,11 @@ def find_problems(
     be repeated as the user's own ("a $500 trip", "not $9,999"), or the model could confirm an
     amount that the user made up.
     """
-    evidence = _collect(outcomes, profile, today)
     dates, asked = _read_dates(_clean(question))
-    evidence.asked = {_amount(match) for match in AMOUNT.finditer(asked)}
+    amounts = {_amount(match) for match in AMOUNT.finditer(asked)}
+    evidence = _collect(outcomes, profile, today, amounts)
+    # "10 months", "5 years". Not larger ones, which could be amounts without a dollar sign.
+    evidence.numbers |= {_value(each) for each in PLAIN.findall(asked) if _value(each) <= 366}
     for claim in dates:
         evidence.months |= {(year, claim.month) for year in _years(claim, evidence)}
         if claim.day and claim.year:
@@ -106,8 +112,10 @@ def find_problems(
 # What the results say
 
 
-def _collect(outcomes: Iterable[ToolOutcome], profile: UserProfile, today: date) -> _Evidence:
-    evidence = _Evidence()
+def _collect(
+    outcomes: Iterable[ToolOutcome], profile: UserProfile, today: date, asked: set[float]
+) -> _Evidence:
+    evidence = _Evidence(asked=asked)
     evidence.days |= {today, profile.first_transaction, profile.last_transaction}
     evidence.transaction_counts.add(profile.transaction_count)
     evidence.amounts |= {row.value for row in profile.top_categories}
@@ -123,14 +131,37 @@ def _collect(outcomes: Iterable[ToolOutcome], profile: UserProfile, today: date)
             evidence.amounts |= set(outcome.result.derived.values())
             for result in outcome.result.data.values():
                 _add(evidence, result)
+        elif isinstance(outcome.result, CalculationResult):
+            _add_calculation(evidence, outcome.result)
         elif outcome.result is not None:
             _add(evidence, outcome.result)
     evidence.months |= {(day.year, day.month) for day in evidence.days}
     return evidence
 
 
+def _add_calculation(evidence: _Evidence, result: CalculationResult) -> None:
+    if result.operation in PERCENTAGES:
+        evidence.percents.add(result.value)
+        return
+    if result.operation == "percent_of":
+        evidence.percents |= {each.value for each in result.inputs}
+    evidence.used |= {each.value for each in result.inputs}
+    # A calculation can't turn the user's own amount into a fact ("you spent $9,999").
+    if not _near(result.value, evidence.asked):
+        evidence.amounts.add(result.value)
+    evidence.numbers.add(result.value)
+    if result.rounded_up is not None:
+        evidence.numbers.add(result.rounded_up)
+    if result.value.is_integer():
+        evidence.transaction_counts.add(result.value)
+
+
 def _add(evidence: _Evidence, result: QueryResult) -> None:
     query = result.query
+    if query.min_amount is not None:
+        evidence.limits |= {query.min_amount, query.min_amount - 1}
+    if query.max_amount is not None:
+        evidence.limits |= {query.max_amount, query.max_amount + 1}
     for period in (result.requested, result.covered):
         if period is not None:
             evidence.days |= {period.start, period.end}
@@ -141,6 +172,7 @@ def _add(evidence: _Evidence, result: QueryResult) -> None:
 
     evidence.transaction_counts.add(result.transaction_count)
     evidence.month_counts.add(result.months_covered)
+    evidence.numbers.add(result.days_covered)
     evidence.longest_list = max(
         evidence.longest_list,
         result.months_covered,
@@ -256,8 +288,18 @@ CHART_COUNT = re.compile(
 )
 # The user's own amount: "a $500 trip", "well above $500", "not $9,999".
 REPEATED = re.compile(
-    r"(?:\b(?:an?|the|that|this|another|extra|at least|above|below)\s+"
-    r"|(?:\bnot|n't|\brather than|\binstead of)\b[^$]*)$",
+    r"(?:\b(?:an?|the|that|this|another|extra|at least|above|below|to save|reach)\s+"
+    r"|(?:\bnot|n't|\brather than|\binstead of|\bgoal|\btarget)\b[^$]*)$",
+    re.IGNORECASE,
+)
+# What the user said about the past stays unproven, also after a calculation with it.
+FACT = re.compile(
+    r"\b(?:spent|spend|paid|pay|earned|earn|received|made|cost|was|were|is|are|came to)\s+"
+    r"(?:\w+\s+)?$",
+    re.IGNORECASE,
+)
+LIMIT = re.compile(
+    r"\b(?:over|above|under|below|at least|at most|up to|more than|less than)\s+$",
     re.IGNORECASE,
 )
 REST = re.compile(r"\b(?:other|others|rest|remaining|everything else)\b", re.IGNORECASE)
@@ -291,7 +333,8 @@ def _clean(text: str) -> str:
     """Remove formatting that would get between a number and its meaning."""
     text = unicodedata.normalize("NFKC", text)  # also turns special spaces into plain ones
     text = re.sub(r"[*`]|(?<!\w)_+|_+(?!\w)", "", text)
-    text = re.sub("[\u2010-\u2015\u2212]", "-", text)  # every kind of dash and minus
+    text = text.replace("\u2014", " - ")  # "December 2025\u201414.5% more" is not a date
+    text = re.sub("[\u2010-\u2015\u2212]", "-", text)  # every other kind of dash and minus
     return text.replace("\u2019", "'")
 
 
@@ -319,8 +362,11 @@ def _ungrounded(text: str, evidence: _Evidence) -> Iterator[str]:
         lead = SENTENCE_END.split(text[: match.start()])[-1]
         if REST.search(lead):
             known = known | evidence.rests
-        if REPEATED.search(lead):
+        in_calculation = _near(_amount(match), evidence.used) and not FACT.search(lead)
+        if REPEATED.search(lead) or in_calculation:
             known = known | evidence.asked
+        if LIMIT.search(lead):
+            known = known | evidence.limits
         # "$3.1k" isn't exact to the dollar, so it can only be right by coincidence.
         if match["scale"] or not _near(_amount(match), known):
             yield match[0].strip()
@@ -348,7 +394,12 @@ def _ungrounded(text: str, evidence: _Evidence) -> Iterator[str]:
             yield match[0]
     text = COUNT.sub(_blank, text)
     for match in MONTH_COUNT.finditer(text):
-        if not (int(match[1]) in evidence.month_counts or int(match[1]) <= evidence.longest_list):
+        months = int(match[1])
+        if not (
+            months in evidence.month_counts
+            or months <= evidence.longest_list
+            or _near(months, evidence.numbers)
+        ):
             yield match[0]
     text = MONTH_COUNT.sub(_blank, text)
 
@@ -358,8 +409,39 @@ def _ungrounded(text: str, evidence: _Evidence) -> Iterator[str]:
         # A small number can be the model counting rows, as in "your top 3 categories".
         is_length = value.is_integer() and 0 < value <= evidence.longest_list
         known = evidence.amounts | evidence.transaction_counts  # a table can leave out the "$"
-        if not (is_year or is_length or _near(value, known)):
+        decimals = len(match[0].partition(".")[2])
+        calculated = _near(value, evidence.numbers, 0.5 * 10**-decimals + 1e-9)
+        if not (is_year or is_length or calculated or _near(value, known)):
             yield match[0]
+
+
+# Half can be 50%, 0.5 or a division by 2.
+FRACTIONS: dict[str, list[float]] = {
+    "half": [50, 0.5, 2],
+    "third": [100 / 3, 1 / 3, 3],
+    "quarter": [25, 0.25, 4],
+    "double": [2],
+    "twice": [2],
+}
+IN_WORDS = re.compile(rf"\b({'|'.join([*FRACTIONS, *WORDS])})\b", re.IGNORECASE)
+
+
+def numbers_in(question: str) -> list[float]:
+    """The numbers that the user gave, for calculations: "20%", "$10k", "half"."""
+    _, text = _read_dates(_clean(question))
+    numbers: list[float] = []
+    for match in AMOUNT.finditer(text):
+        scale = (match["scale"] or "").strip().lower()[:1]
+        numbers.append(_amount(match) * {"k": 1e3, "t": 1e3, "m": 1e6, "b": 1e9}.get(scale, 1))
+    text = AMOUNT.sub(_blank, text)
+    for match in PERCENT.finditer(text):
+        percent = _value(match[1])
+        numbers += [percent, percent / 100, 100 - percent]  # "20% less" can also be 80% or 0.2
+    numbers += [_value(match[0]) for match in PLAIN.finditer(PERCENT.sub(_blank, text))]
+    for match in IN_WORDS.finditer(text):
+        word = match[1].lower()
+        numbers += FRACTIONS.get(word) or [float(WORDS[word])]
+    return numbers
 
 
 def _near(value: float, known: Iterable[float], tolerance: float = TOLERANCE) -> bool:

@@ -1,6 +1,6 @@
 {
   "user_name": "Jose BazBaz",
-  "response": "Yes—you had more income than spending over **July–December 2025**. You brought in **$33,111**, spent **$15,835**, and had **$17,276 left over**—an average net of **$2,879.33 per month**.\n\nThe chart below shows your monthly income, spending, and net.",
+  "response": "Yes—you had more income than spending in **each month from July through December 2025**. Your total net savings over those six months were **$17,276**, averaging **$2,879.33 per month**. The chart below compares your monthly income, spending, and net savings.",
   "data_summary": {
     "today": "2025-12-31",
     "results": [
@@ -25,6 +25,7 @@
                 "end": "2025-12-31"
               },
               "months_covered": 6,
+              "days_covered": 184,
               "transaction_count": 15,
               "overall": 33111,
               "rows": [
@@ -96,6 +97,7 @@
                 "end": "2025-12-31"
               },
               "months_covered": 6,
+              "days_covered": 184,
               "transaction_count": 67,
               "overall": 15835,
               "rows": [
@@ -167,6 +169,7 @@
                 "end": "2025-12-31"
               },
               "months_covered": 6,
+              "days_covered": 184,
               "transaction_count": 82,
               "overall": 17276,
               "rows": [
@@ -219,30 +222,6 @@
           },
           "derived": {}
         }
-      },
-      {
-        "tool": "query_transactions",
-        "result": {
-          "query": {
-            "metric": "net",
-            "period": "last_6_months",
-            "aggregate": "total"
-          },
-          "requested": {
-            "start": "2025-07-01",
-            "end": "2025-12-31"
-          },
-          "covered": {
-            "start": "2025-07-01",
-            "end": "2025-12-31"
-          },
-          "months_covered": 6,
-          "transaction_count": 82,
-          "overall": 17276,
-          "rows": [],
-          "groups_left_out": 0,
-          "percent_of_income": 52.2
-        }
       }
     ]
   },
@@ -250,6 +229,6 @@
     "./output/usr_a1b2c3d4_income_vs_expense_2025-07_2025-12.png"
   ],
   "cache_hit": true,
-  "latency_ms": 4132,
+  "latency_ms": 2834,
   "guardrail_flags": []
 }
