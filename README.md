@@ -107,11 +107,29 @@ blocked no fair one and missed one bad one, which user isolation makes harmless.
 
 **The agent loop is written by hand, on purpose.** I, Supril, decided to use a manual loop instead of a
 library such as LangChain. This is an educational project, and I want every step of the reasoning to be
-visible and easy to explain. The loop is about 30 lines, a library would add 12 to 42 packages, and the
+visible and easy to explain. The loop is about 40 lines, a library would add 12 to 42 packages, and the
 important decisions would still be ours. For several agents working together, I would use Pydantic AI.
 
-**Something useful always comes back.** Retries with growing waits, two backup models, a real deadline and a
-circuit breaker come first. If all of that fails, the user gets their figures in plain sentences.
+**Something useful always comes back.** Retries with exponential backoff, two backup models, a real
+deadline and a circuit breaker come first. If all of that fails, the user gets their figures in plain sentences.
+
+### Guardrails
+
+| Guardrail | How it works | Where |
+|---|---|---|
+| Users kept apart | The tools only get a copy of the signed-in user's rows | `scope.py`, `tools.py` |
+| Prompt injection, other users, off topic | A decision model judges the question; a polite refusal follows | `input_guard.py` |
+| Prompt length | Cut between words at 4,000 characters, with a warning | `input_guard.py` |
+| Hallucinations | Every number, date and amount is looked up in the results, to the nearest dollar | `grounding.py` |
+| Offensive language | A decision model judges the answer | `output_guard.py` |
+| Too little data | A note, or the reason and a month that does have data | `output_guard.py` |
+| Token budget | 40,000 tokens per request; the oldest questions are dropped first | `limits.py` |
+| Timeouts | 20 seconds per reply and 45 per request, then the plain figures | `limits.py`, `llm.py` |
+| Circuit breaker | A model that fails five times in a row is skipped for a minute | `breaker.py` |
+| Audit log | One line per request, with user and merchant names replaced | `audit.py` |
+
+If the decision model can't be reached, keywords still refuse the obvious attacks, and every other question
+gets plain figures instead of going to the language model.
 
 ### Cache: expiry and invalidation
 
@@ -143,7 +161,8 @@ removes everything about a user.
 - Names in the audit log are recognized from the data. A misspelled name ("Starbuks") or a friend's name
   stays in.
 - Refunds count as income, as the assessment defines it, so spending on returned items looks a little high.
-- Answers take 2 to 5 seconds and full reports up to 9, almost all of it the model. Long lists of transactions work least well.
+- Answers take 2 to 5 seconds and full reports up to 9, almost all of it the model. Long lists of
+  transactions work least well.
 - The free backup model's provider may store prompts. I would remove it before using real customers' data.
 - Tested with three users, English questions and US dollars only.
 

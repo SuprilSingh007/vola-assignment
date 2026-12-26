@@ -144,7 +144,7 @@ loop instead of a library such as LangChain. This is an educational project, and
 the reasoning to be visible and easy to explain: the model asks for tools, we run them, and it answers.
 After five rounds of tool calls it has to answer.
 
-- The loop is about 30 lines, so a library would save little. Pydantic AI, the best fit we found, adds
+- The loop is about 40 lines, so a library would save little. Pydantic AI, the best fit we found, adds
   12 packages, LangGraph 25 and LiteLLM 42.
 - A library wouldn't make the important decisions for us. How much history to keep, which tools exist,
   what is refused and what each user can reach would still be our own code.
