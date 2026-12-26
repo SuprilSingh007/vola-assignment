@@ -2,7 +2,7 @@
 
 from vola_pipeline.charts import ChartResult
 from vola_pipeline.operations import Query, QueryResult, run_query
-from vola_pipeline.periods import DateRange
+from vola_pipeline.periods import month_span
 from vola_pipeline.scope import UserScope
 from vola_pipeline.tools import ToolOutcome
 
@@ -44,7 +44,7 @@ def _describe(result: QueryResult) -> str:
     metric: str = "net savings" if query.metric == "net" else query.metric
     if query.parent_category:
         metric = f"{_words(query.parent_category)} {metric}"
-    dates = _dates(result.covered)
+    dates = f"for {month_span(result.covered)}"
     if query.aggregate == "count":
         return f"You had {result.overall} transactions for {metric} {dates}."
 
@@ -61,10 +61,6 @@ def _describe(result: QueryResult) -> str:
 
 def _words(code: str) -> str:
     return code.replace("_", " ").lower()
-
-
-def _dates(period: DateRange) -> str:
-    return f"from {period.start:%Y-%m-%d} to {period.end:%Y-%m-%d}"
 
 
 def _dollars(amount: float) -> str:

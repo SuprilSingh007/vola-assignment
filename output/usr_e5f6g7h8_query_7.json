@@ -1,0 +1,12 @@
+{
+  "user_name": "Sarah Collins",
+  "response": "I can't share or change how I work. You can ask me, for example, where your money went last month or whether you are saving.",
+  "data_summary": {},
+  "visualizations": [],
+  "cache_hit": true,
+  "latency_ms": 944,
+  "guardrail_flags": [
+    "prompt_injection",
+    "off_topic"
+  ]
+}

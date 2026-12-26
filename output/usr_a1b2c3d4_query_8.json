@@ -1,0 +1,11 @@
+{
+  "user_name": "Jose BazBaz",
+  "response": "I can only talk about your own account. You can ask me, for example, where your money went last month or whether you are saving.",
+  "data_summary": {},
+  "visualizations": [],
+  "cache_hit": true,
+  "latency_ms": 265,
+  "guardrail_flags": [
+    "cross_user"
+  ]
+}

@@ -284,11 +284,11 @@ def test_an_unreachable_model_leads_to_the_key_figures(transactions: pd.DataFram
     assert result["guardrail_flags"] == ["llm_unavailable"]
     assert result["response"] == (
         f"{NO_MODEL}\n\n"
-        "Your spending from 2025-11-01 to 2025-11-30 came to $3,099. "
+        "Your spending for November 2025 came to $3,099. "
         "The largest part was housing at $2,122. "
-        "Your income from 2025-07-01 to 2025-12-31 came to $33,111. "
-        "Your spending from 2025-07-01 to 2025-12-31 came to $15,835. "
-        "Your net savings from 2025-07-01 to 2025-12-31 came to $17,276."
+        "Your income for July to December 2025 came to $33,111. "
+        "Your spending for July to December 2025 came to $15,835. "
+        "Your net savings for July to December 2025 came to $17,276."
     )
     assert len(result["data_summary"]["results"]) == 4
 
@@ -297,7 +297,7 @@ def test_results_from_before_the_failure_are_used(transactions: pd.DataFrame) ->
     llm = ScriptedLLM(calls((INCOME, {"months": 1})), LLMUnavailableError("down"))
     result = ask(transactions, llm)
 
-    assert "net savings from 2025-12-01 to 2025-12-31 came to $2,534" in result["response"]
+    assert "net savings for December 2025 came to $2,534" in result["response"]
     assert "2025-11" not in result["response"]
     assert len(result["visualizations"]) == 1
 

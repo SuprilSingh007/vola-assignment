@@ -189,6 +189,18 @@ def test_the_length_of_a_list_of_transactions_can_be_named(sarah: UserScope) -> 
     assert problems(sarah, "You made 20 purchases.", query(sarah)) == ["20 purchases"]
 
 
+def test_the_number_of_charts_is_checked(sarah: UserScope, tmp_path: Path) -> None:
+    charts = [
+        run_tool(sarah, name, "{}", output_dir=tmp_path)
+        for name in ("plot_monthly_spending_trend", "plot_income_vs_expense")
+    ]
+
+    assert problems(sarah, "The two charts below, or 2 charts, show it.", *charts) == []
+    assert problems(sarah, "The charts below show it. One chart shows income.", *charts) == []
+    # Seen live, above three charts.
+    assert problems(sarah, "The four charts below show it.", *charts) == ["four charts"]
+
+
 def test_the_total_number_of_transactions_is_known(sarah: UserScope) -> None:
     assert problems(sarah, "You have 124 transactions in total.") == []
 

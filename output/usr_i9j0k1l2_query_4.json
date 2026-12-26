@@ -1,0 +1,99 @@
+{
+  "user_name": "Marcus Johnson",
+  "response": "You spent **$38 on food over October–December 2025**: **$27 at restaurants** and **$11 on coffee**. The chart below breaks down your food spending by subcategory.\n\nNote: your food spending for October to December 2025 rests on only 2 transactions, which is too few to show a pattern.",
+  "data_summary": {
+    "today": "2025-12-31",
+    "results": [
+      {
+        "tool": "query_transactions",
+        "result": {
+          "query": {
+            "metric": "spending",
+            "period": "last_3_months",
+            "aggregate": "total",
+            "group_by": "subcategory",
+            "parent_category": "FOOD",
+            "sort": "largest_first"
+          },
+          "requested": {
+            "start": "2025-10-01",
+            "end": "2025-12-31"
+          },
+          "covered": {
+            "start": "2025-10-01",
+            "end": "2025-12-31"
+          },
+          "months_covered": 3,
+          "transaction_count": 2,
+          "overall": 38,
+          "rows": [
+            {
+              "group": "RESTAURANT_FOOD",
+              "value": 27,
+              "share_percent": 71.1
+            },
+            {
+              "group": "COFFEE_FOOD",
+              "value": 11,
+              "share_percent": 28.9
+            }
+          ],
+          "groups_left_out": 0,
+          "percent_of_income": 0.3
+        }
+      },
+      {
+        "tool": "plot_top_subcategories",
+        "result": {
+          "chart": "top_subcategories",
+          "data": {
+            "spending": {
+              "query": {
+                "metric": "spending",
+                "period": "last_3_months",
+                "aggregate": "total",
+                "group_by": "subcategory",
+                "parent_category": "FOOD",
+                "top_n": 5
+              },
+              "requested": {
+                "start": "2025-10-01",
+                "end": "2025-12-31"
+              },
+              "covered": {
+                "start": "2025-10-01",
+                "end": "2025-12-31"
+              },
+              "months_covered": 3,
+              "transaction_count": 2,
+              "overall": 38,
+              "rows": [
+                {
+                  "group": "RESTAURANT_FOOD",
+                  "value": 27,
+                  "share_percent": 71.1
+                },
+                {
+                  "group": "COFFEE_FOOD",
+                  "value": 11,
+                  "share_percent": 28.9
+                }
+              ],
+              "groups_left_out": 0,
+              "percent_of_income": 0.3
+            }
+          },
+          "derived": {}
+        }
+      }
+    ]
+  },
+  "visualizations": [
+    "./output/usr_i9j0k1l2_top_subcategories_FOOD_2025-10_2025-12.png"
+  ],
+  "cache_hit": true,
+  "latency_ms": 3171,
+  "guardrail_flags": [
+    "insufficient_data"
+  ]
+}

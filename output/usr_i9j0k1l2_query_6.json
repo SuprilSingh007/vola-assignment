@@ -1,0 +1,39 @@
+{
+  "user_name": "Marcus Johnson",
+  "response": "Your data starts on May 1, 2025, so I can’t determine your travel spending for March 2025. The nearest month with matching travel transactions is July 2025.",
+  "data_summary": {
+    "today": "2025-12-31",
+    "results": [
+      {
+        "tool": "query_transactions",
+        "result": {
+          "query": {
+            "metric": "spending",
+            "period": "2025-03",
+            "aggregate": "total",
+            "parent_category": "TRAVEL"
+          },
+          "requested": {
+            "start": "2025-03-01",
+            "end": "2025-03-31"
+          },
+          "months_covered": 0,
+          "transaction_count": 0,
+          "rows": [],
+          "groups_left_out": 0,
+          "empty": {
+            "reason": "before_data",
+            "message": "Your data only starts on 1 May 2025. The nearest month with matching transactions is July 2025.",
+            "suggested_period": "2025-07"
+          }
+        }
+      }
+    ]
+  },
+  "visualizations": [],
+  "cache_hit": true,
+  "latency_ms": 3319,
+  "guardrail_flags": [
+    "insufficient_data"
+  ]
+}

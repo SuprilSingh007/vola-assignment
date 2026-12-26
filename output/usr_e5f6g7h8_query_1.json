@@ -1,0 +1,88 @@
+{
+  "user_name": "Sarah Collins",
+  "response": "You spent the most on **housing** in November 2025: **$2,170**. Your total spending that month was **$3,241**.",
+  "data_summary": {
+    "today": "2025-12-31",
+    "results": [
+      {
+        "tool": "plot_category_breakdown",
+        "result": {
+          "chart": "category_breakdown",
+          "data": {
+            "spending": {
+              "query": {
+                "metric": "spending",
+                "period": "last_month",
+                "aggregate": "total",
+                "group_by": "parent_category",
+                "top_n": 8
+              },
+              "requested": {
+                "start": "2025-11-01",
+                "end": "2025-11-30"
+              },
+              "covered": {
+                "start": "2025-11-01",
+                "end": "2025-11-30"
+              },
+              "months_covered": 1,
+              "transaction_count": 12,
+              "overall": 3241,
+              "rows": [
+                {
+                  "group": "HOUSING",
+                  "value": 2170,
+                  "share_percent": 67.0
+                },
+                {
+                  "group": "TRAVEL",
+                  "value": 463,
+                  "share_percent": 14.3
+                },
+                {
+                  "group": "SHOPPING",
+                  "value": 201,
+                  "share_percent": 6.2
+                },
+                {
+                  "group": "FINANCE",
+                  "value": 195,
+                  "share_percent": 6.0
+                },
+                {
+                  "group": "HEALTH",
+                  "value": 82,
+                  "share_percent": 2.5
+                },
+                {
+                  "group": "TRANSPORT",
+                  "value": 74,
+                  "share_percent": 2.3
+                },
+                {
+                  "group": "ENTERTAINMENT",
+                  "value": 49,
+                  "share_percent": 1.5
+                },
+                {
+                  "group": "FOOD",
+                  "value": 7,
+                  "share_percent": 0.2
+                }
+              ],
+              "groups_left_out": 0,
+              "percent_of_income": 68.4
+            }
+          },
+          "derived": {}
+        }
+      }
+    ]
+  },
+  "visualizations": [
+    "./output/usr_e5f6g7h8_category_breakdown_top8_2025-11.png"
+  ],
+  "cache_hit": false,
+  "latency_ms": 3600,
+  "guardrail_flags": []
+}

@@ -1,0 +1,64 @@
+{
+  "user_name": "Sarah Collins",
+  "response": "You spent **$239 on food** over the **last three months (October–December 2025)**. Most of it went to groceries (**$205**), followed by fast food (**$20**) and coffee (**$14**).",
+  "data_summary": {
+    "today": "2025-12-31",
+    "results": [
+      {
+        "tool": "plot_top_subcategories",
+        "result": {
+          "chart": "top_subcategories",
+          "data": {
+            "spending": {
+              "query": {
+                "metric": "spending",
+                "period": "last_3_months",
+                "aggregate": "total",
+                "group_by": "subcategory",
+                "parent_category": "FOOD",
+                "top_n": 5
+              },
+              "requested": {
+                "start": "2025-10-01",
+                "end": "2025-12-31"
+              },
+              "covered": {
+                "start": "2025-10-01",
+                "end": "2025-12-31"
+              },
+              "months_covered": 3,
+              "transaction_count": 5,
+              "overall": 239,
+              "rows": [
+                {
+                  "group": "GROCERIES_FOOD",
+                  "value": 205,
+                  "share_percent": 85.8
+                },
+                {
+                  "group": "FASTFOOD_FOOD",
+                  "value": 20,
+                  "share_percent": 8.4
+                },
+                {
+                  "group": "COFFEE_FOOD",
+                  "value": 14,
+                  "share_percent": 5.9
+                }
+              ],
+              "groups_left_out": 0,
+              "percent_of_income": 1.7
+            }
+          },
+          "derived": {}
+        }
+      }
+    ]
+  },
+  "visualizations": [
+    "./output/usr_e5f6g7h8_top_subcategories_FOOD_2025-10_2025-12.png"
+  ],
+  "cache_hit": true,
+  "latency_ms": 2607,
+  "guardrail_flags": []
+}

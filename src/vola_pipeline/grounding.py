@@ -62,6 +62,7 @@ class _Evidence:
     # What is left of a total after its largest groups. Only for "other" and "the rest".
     rests: set[float] = field(default_factory=set)
     asked: set[float] = field(default_factory=set)  # amounts in the question
+    charts: set[str] = field(default_factory=set)
     transaction_counts: set[float] = field(default_factory=set)
     days: set[date] = field(default_factory=set)
     months: set[Month] = field(default_factory=set)
@@ -117,6 +118,8 @@ def _collect(outcomes: Iterable[ToolOutcome], profile: UserProfile, today: date)
 
     for outcome in outcomes:
         if isinstance(outcome.result, ChartResult):
+            if outcome.result.path:
+                evidence.charts.add(outcome.result.path)
             evidence.amounts |= set(outcome.result.derived.values())
             for result in outcome.result.data.values():
                 _add(evidence, result)
@@ -229,24 +232,6 @@ AMOUNT = re.compile(
     re.IGNORECASE,
 )
 PERCENT = re.compile(rf"(?<![\w.,])({NUMBER})\s?(?:%|per\s?cent\b)", re.IGNORECASE)
-COUNTED = r"(?:transactions?|purchases?|payments?|deposits?|refunds?|charges?|visits?|orders?)"
-COUNT = re.compile(
-    rf"(?<![\w.,])(?P<count>{NUMBER}) +(?:[a-z-]+ +){{0,2}}{COUNTED}\b", re.IGNORECASE
-)
-# The user's own amount: "a $500 trip", "well above $500", "not $9,999".
-REPEATED = re.compile(
-    r"(?:\b(?:an?|the|that|this|another|extra|at least|above|below)\s+"
-    r"|(?:\bnot|n't|\brather than|\binstead of)\b[^$]*)$",
-    re.IGNORECASE,
-)
-REST = re.compile(r"\b(?:other|others|rest|remaining|everything else)\b", re.IGNORECASE)
-MONTH_COUNT = re.compile(r"(?<![\w.,])(\d+)[ -](?:[a-z]+ )?months?\b", re.IGNORECASE)
-PLAIN = re.compile(rf"(?<![\w.,]){NUMBER}(?!\w)")
-NOT_A_CLAIM = re.compile(
-    r"^\s*(?:[-#>|]+\s*)*\d{1,2}[.)]\s"  # list numbers
-    r"|\b\d+(?:st|nd|rd|th)\b|\bQ[1-4]\b",
-    re.MULTILINE,
-)
 ONE_TO_TWELVE = [
     "one",
     "two",
@@ -262,6 +247,27 @@ ONE_TO_TWELVE = [
     "twelve",
 ]
 WORDS = {word: str(number) for number, word in enumerate(ONE_TO_TWELVE, start=1)}
+COUNTED = r"(?:transactions?|purchases?|payments?|deposits?|refunds?|charges?|visits?|orders?)"
+COUNT = re.compile(
+    rf"(?<![\w.,])(?P<count>{NUMBER}) +(?:[a-z-]+ +){{0,2}}{COUNTED}\b", re.IGNORECASE
+)
+CHART_COUNT = re.compile(
+    rf"(?<![\w.,])(?P<count>\d+|{'|'.join(ONE_TO_TWELVE)}) +(?:[a-z-]+ +)?charts\b", re.IGNORECASE
+)
+# The user's own amount: "a $500 trip", "well above $500", "not $9,999".
+REPEATED = re.compile(
+    r"(?:\b(?:an?|the|that|this|another|extra|at least|above|below)\s+"
+    r"|(?:\bnot|n't|\brather than|\binstead of)\b[^$]*)$",
+    re.IGNORECASE,
+)
+REST = re.compile(r"\b(?:other|others|rest|remaining|everything else)\b", re.IGNORECASE)
+MONTH_COUNT = re.compile(r"(?<![\w.,])(\d+)[ -](?:[a-z]+ )?months?\b", re.IGNORECASE)
+PLAIN = re.compile(rf"(?<![\w.,]){NUMBER}(?!\w)")
+NOT_A_CLAIM = re.compile(
+    r"^\s*(?:[-#>|]+\s*)*\d{1,2}[.)]\s"  # list numbers
+    r"|\b\d+(?:st|nd|rd|th)\b|\bQ[1-4]\b",
+    re.MULTILINE,
+)
 # Only in front of "purchases" and the like: "one of your goals" is not a count.
 WORD_COUNT = re.compile(
     rf"\b({'|'.join(WORDS)})(?= +(?:(?!of\b)[a-z-]+ +){{0,2}}{COUNTED}\b)", re.IGNORECASE
@@ -326,6 +332,11 @@ def _ungrounded(text: str, evidence: _Evidence) -> Iterator[str]:
         if not _near(_value(match[1]), evidence.percents, 0.5 * 10**-decimals + 1e-9):
             yield match[0]
     text = NOT_A_CLAIM.sub(_blank, PERCENT.sub(_blank, text))
+
+    for match in CHART_COUNT.finditer(text):  # "the four charts below"
+        if WORDS.get(match["count"].lower(), match["count"]) != str(len(evidence.charts)):
+            yield match[0]
+    text = CHART_COUNT.sub(_blank, text)
 
     # Digits first, so that "two purchases" and "2 purchases" are the same.
     text = WORD_COUNT.sub(lambda match: WORDS[match[1].lower()], text)

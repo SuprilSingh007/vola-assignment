@@ -78,8 +78,7 @@ def test_answers_use_the_real_numbers(jose: UserScope) -> None:
     text = answer(jose, "What did I spend the most on last month?")
 
     assert text == (
-        "Your spending from 2025-11-01 to 2025-11-30 came to $3,099. "
-        "The largest part was housing at $2,122."
+        "Your spending for November 2025 came to $3,099. The largest part was housing at $2,122."
     )
 
 

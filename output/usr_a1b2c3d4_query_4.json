@@ -1,0 +1,61 @@
+{
+  "user_name": "Jose BazBaz",
+  "response": "You spent **$12 on food** over the last 3 months (October–December 2025): **$7 on fast food** and **$5 on coffee**, across 2 transactions. The chart below breaks it down.\n\nNote: your food spending for October to December 2025 rests on only 2 transactions, which is too few to show a pattern.",
+  "data_summary": {
+    "today": "2025-12-31",
+    "results": [
+      {
+        "tool": "plot_top_subcategories",
+        "result": {
+          "chart": "top_subcategories",
+          "data": {
+            "spending": {
+              "query": {
+                "metric": "spending",
+                "period": "last_3_months",
+                "aggregate": "total",
+                "group_by": "subcategory",
+                "parent_category": "FOOD",
+                "top_n": 5
+              },
+              "requested": {
+                "start": "2025-10-01",
+                "end": "2025-12-31"
+              },
+              "covered": {
+                "start": "2025-10-01",
+                "end": "2025-12-31"
+              },
+              "months_covered": 3,
+              "transaction_count": 2,
+              "overall": 12,
+              "rows": [
+                {
+                  "group": "FASTFOOD_FOOD",
+                  "value": 7,
+                  "share_percent": 58.3
+                },
+                {
+                  "group": "COFFEE_FOOD",
+                  "value": 5,
+                  "share_percent": 41.7
+                }
+              ],
+              "groups_left_out": 0,
+              "percent_of_income": 0.1
+            }
+          },
+          "derived": {}
+        }
+      }
+    ]
+  },
+  "visualizations": [
+    "./output/usr_a1b2c3d4_top_subcategories_FOOD_2025-10_2025-12.png"
+  ],
+  "cache_hit": true,
+  "latency_ms": 4502,
+  "guardrail_flags": [
+    "insufficient_data"
+  ]
+}

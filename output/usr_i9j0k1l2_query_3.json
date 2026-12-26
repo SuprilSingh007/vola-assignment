@@ -1,0 +1,302 @@
+{
+  "user_name": "Marcus Johnson",
+  "response": "Yes. Over **July–December 2025**, you had more income than spending each month, with total net savings of **$11,618**—an average of **$1,936.33 per month**. Your highest monthly savings were **$2,241 in November**, and your lowest were **$1,722 in July**. The chart below compares your income, spending, and net savings.",
+  "data_summary": {
+    "today": "2025-12-31",
+    "results": [
+      {
+        "tool": "plot_income_vs_expense",
+        "result": {
+          "chart": "income_vs_expense",
+          "data": {
+            "income": {
+              "query": {
+                "metric": "income",
+                "period": "2025-07/2025-12",
+                "aggregate": "total",
+                "group_by": "month"
+              },
+              "requested": {
+                "start": "2025-07-01",
+                "end": "2025-12-31"
+              },
+              "covered": {
+                "start": "2025-07-01",
+                "end": "2025-12-31"
+              },
+              "months_covered": 6,
+              "transaction_count": 14,
+              "overall": 25446,
+              "rows": [
+                {
+                  "group": "2025-07",
+                  "value": 4214,
+                  "share_percent": 16.6
+                },
+                {
+                  "group": "2025-08",
+                  "value": 4214,
+                  "share_percent": 16.6,
+                  "change_from_previous_month": 0
+                },
+                {
+                  "group": "2025-09",
+                  "value": 4214,
+                  "share_percent": 16.6,
+                  "change_from_previous_month": 0
+                },
+                {
+                  "group": "2025-10",
+                  "value": 4271,
+                  "share_percent": 16.8,
+                  "change_from_previous_month": 57
+                },
+                {
+                  "group": "2025-11",
+                  "value": 4319,
+                  "share_percent": 17.0,
+                  "change_from_previous_month": 48
+                },
+                {
+                  "group": "2025-12",
+                  "value": 4214,
+                  "share_percent": 16.6,
+                  "change_from_previous_month": -105
+                }
+              ],
+              "groups_left_out": 0,
+              "highest": {
+                "groups": [
+                  "2025-11"
+                ],
+                "value": 4319
+              },
+              "lowest": {
+                "groups": [
+                  "2025-07",
+                  "2025-08",
+                  "2025-09",
+                  "2025-12"
+                ],
+                "value": 4214
+              },
+              "monthly_average": 4241.0
+            },
+            "spending": {
+              "query": {
+                "metric": "spending",
+                "period": "2025-07/2025-12",
+                "aggregate": "total",
+                "group_by": "month"
+              },
+              "requested": {
+                "start": "2025-07-01",
+                "end": "2025-12-31"
+              },
+              "covered": {
+                "start": "2025-07-01",
+                "end": "2025-12-31"
+              },
+              "months_covered": 6,
+              "transaction_count": 68,
+              "overall": 13828,
+              "rows": [
+                {
+                  "group": "2025-07",
+                  "value": 2492,
+                  "share_percent": 18.0
+                },
+                {
+                  "group": "2025-08",
+                  "value": 2463,
+                  "share_percent": 17.8,
+                  "change_from_previous_month": -29
+                },
+                {
+                  "group": "2025-09",
+                  "value": 2226,
+                  "share_percent": 16.1,
+                  "change_from_previous_month": -237
+                },
+                {
+                  "group": "2025-10",
+                  "value": 2320,
+                  "share_percent": 16.8,
+                  "change_from_previous_month": 94
+                },
+                {
+                  "group": "2025-11",
+                  "value": 2078,
+                  "share_percent": 15.0,
+                  "change_from_previous_month": -242
+                },
+                {
+                  "group": "2025-12",
+                  "value": 2249,
+                  "share_percent": 16.3,
+                  "change_from_previous_month": 171
+                }
+              ],
+              "groups_left_out": 0,
+              "highest": {
+                "groups": [
+                  "2025-07"
+                ],
+                "value": 2492
+              },
+              "lowest": {
+                "groups": [
+                  "2025-11"
+                ],
+                "value": 2078
+              },
+              "monthly_average": 2304.67,
+              "percent_of_income": 54.3
+            },
+            "net": {
+              "query": {
+                "metric": "net",
+                "period": "2025-07/2025-12",
+                "aggregate": "total",
+                "group_by": "month"
+              },
+              "requested": {
+                "start": "2025-07-01",
+                "end": "2025-12-31"
+              },
+              "covered": {
+                "start": "2025-07-01",
+                "end": "2025-12-31"
+              },
+              "months_covered": 6,
+              "transaction_count": 82,
+              "overall": 11618,
+              "rows": [
+                {
+                  "group": "2025-07",
+                  "value": 1722
+                },
+                {
+                  "group": "2025-08",
+                  "value": 1751,
+                  "change_from_previous_month": 29
+                },
+                {
+                  "group": "2025-09",
+                  "value": 1988,
+                  "change_from_previous_month": 237
+                },
+                {
+                  "group": "2025-10",
+                  "value": 1951,
+                  "change_from_previous_month": -37
+                },
+                {
+                  "group": "2025-11",
+                  "value": 2241,
+                  "change_from_previous_month": 290
+                },
+                {
+                  "group": "2025-12",
+                  "value": 1965,
+                  "change_from_previous_month": -276
+                }
+              ],
+              "groups_left_out": 0,
+              "highest": {
+                "groups": [
+                  "2025-11"
+                ],
+                "value": 2241
+              },
+              "lowest": {
+                "groups": [
+                  "2025-07"
+                ],
+                "value": 1722
+              },
+              "monthly_average": 1936.33,
+              "percent_of_income": 45.7
+            }
+          },
+          "derived": {}
+        }
+      },
+      {
+        "tool": "query_transactions",
+        "result": {
+          "query": {
+            "metric": "net",
+            "period": "2025-07/2025-12",
+            "aggregate": "total",
+            "group_by": "month",
+            "sort": "by_name"
+          },
+          "requested": {
+            "start": "2025-07-01",
+            "end": "2025-12-31"
+          },
+          "covered": {
+            "start": "2025-07-01",
+            "end": "2025-12-31"
+          },
+          "months_covered": 6,
+          "transaction_count": 82,
+          "overall": 11618,
+          "rows": [
+            {
+              "group": "2025-07",
+              "value": 1722
+            },
+            {
+              "group": "2025-08",
+              "value": 1751,
+              "change_from_previous_month": 29
+            },
+            {
+              "group": "2025-09",
+              "value": 1988,
+              "change_from_previous_month": 237
+            },
+            {
+              "group": "2025-10",
+              "value": 1951,
+              "change_from_previous_month": -37
+            },
+            {
+              "group": "2025-11",
+              "value": 2241,
+              "change_from_previous_month": 290
+            },
+            {
+              "group": "2025-12",
+              "value": 1965,
+              "change_from_previous_month": -276
+            }
+          ],
+          "groups_left_out": 0,
+          "highest": {
+            "groups": [
+              "2025-11"
+            ],
+            "value": 2241
+          },
+          "lowest": {
+            "groups": [
+              "2025-07"
+            ],
+            "value": 1722
+          },
+          "monthly_average": 1936.33,
+          "percent_of_income": 45.7
+        }
+      }
+    ]
+  },
+  "visualizations": [
+    "./output/usr_i9j0k1l2_income_vs_expense_2025-07_2025-12.png"
+  ],
+  "cache_hit": true,
+  "latency_ms": 5488,
+  "guardrail_flags": []
+}

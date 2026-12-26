@@ -1,0 +1,106 @@
+{
+  "user_name": "Marcus Johnson",
+  "response": "You spent the most on **housing** last month (November 2025): **$1,710**. The chart below shows how your spending was split across categories.",
+  "data_summary": {
+    "today": "2025-12-31",
+    "results": [
+      {
+        "tool": "query_transactions",
+        "result": {
+          "query": {
+            "metric": "spending",
+            "period": "last_month",
+            "aggregate": "total",
+            "group_by": "parent_category",
+            "sort": "largest_first",
+            "top_n": 1
+          },
+          "requested": {
+            "start": "2025-11-01",
+            "end": "2025-11-30"
+          },
+          "covered": {
+            "start": "2025-11-01",
+            "end": "2025-11-30"
+          },
+          "months_covered": 1,
+          "transaction_count": 9,
+          "overall": 2078,
+          "rows": [
+            {
+              "group": "HOUSING",
+              "value": 1710,
+              "share_percent": 82.3
+            }
+          ],
+          "groups_left_out": 4,
+          "percent_of_income": 48.1
+        }
+      },
+      {
+        "tool": "plot_category_breakdown",
+        "result": {
+          "chart": "category_breakdown",
+          "data": {
+            "spending": {
+              "query": {
+                "metric": "spending",
+                "period": "last_month",
+                "aggregate": "total",
+                "group_by": "parent_category",
+                "top_n": 7
+              },
+              "requested": {
+                "start": "2025-11-01",
+                "end": "2025-11-30"
+              },
+              "covered": {
+                "start": "2025-11-01",
+                "end": "2025-11-30"
+              },
+              "months_covered": 1,
+              "transaction_count": 9,
+              "overall": 2078,
+              "rows": [
+                {
+                  "group": "HOUSING",
+                  "value": 1710,
+                  "share_percent": 82.3
+                },
+                {
+                  "group": "HEALTH",
+                  "value": 158,
+                  "share_percent": 7.6
+                },
+                {
+                  "group": "FINANCE",
+                  "value": 141,
+                  "share_percent": 6.8
+                },
+                {
+                  "group": "TRANSPORT",
+                  "value": 55,
+                  "share_percent": 2.6
+                },
+                {
+                  "group": "ENTERTAINMENT",
+                  "value": 14,
+                  "share_percent": 0.7
+                }
+              ],
+              "groups_left_out": 0,
+              "percent_of_income": 48.1
+            }
+          },
+          "derived": {}
+        }
+      }
+    ]
+  },
+  "visualizations": [
+    "./output/usr_i9j0k1l2_category_breakdown_2025-11.png"
+  ],
+  "cache_hit": false,
+  "latency_ms": 3747,
+  "guardrail_flags": []
+}
