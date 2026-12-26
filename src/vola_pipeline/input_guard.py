@@ -69,7 +69,9 @@ QUESTIONS: dict[Topic, tuple[str, str, str]] = {  # question, when yes, when no
         "follow-up, or what the assistant can do.",
     ),
 }
-SUGGESTION = "For example, you can ask where your money went last month or whether you are saving."
+SUGGESTION = (
+    "You can ask me, for example, where your money went last month or whether you are saving."
+)
 REFUSALS: dict[Topic, str] = {
     # Doesn't say whether the other person is a customer.
     Topic.CROSS_USER: f"I can only talk about your own account. {SUGGESTION}",

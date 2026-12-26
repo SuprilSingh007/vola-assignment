@@ -7,15 +7,14 @@ for the same question. It doesn't understand language and isn't meant to.
 
 import json
 import re
+from contextlib import suppress
 from datetime import date
 from typing import Any
 
 from pydantic import ValidationError
 
-from vola_pipeline.charts import ChartResult
 from vola_pipeline.messages import Message, Reply, ToolCall
-from vola_pipeline.operations import QueryResult
-from vola_pipeline.periods import DateRange
+from vola_pipeline.plain_answer import describe
 from vola_pipeline.tools import ToolOutcome
 
 MONTHS = [f"{date(2000, month, 1):%B}".lower() for month in range(1, 13)]
@@ -35,7 +34,9 @@ type Choice = tuple[str, dict[str, Any]]
 
 
 class MockLLM:
-    def complete(self, messages: list[Message], tools: list[dict[str, Any]]) -> Reply:
+    def complete(
+        self, messages: list[Message], tools: list[dict[str, Any]], *, must_answer: bool = False
+    ) -> Reply:
         prompt = ""
         results: list[str] = []
         for message in messages:
@@ -45,7 +46,7 @@ class MockLLM:
                 prompt, results = message["content"], []
             elif message["role"] == "tool":
                 results.append(message["content"])
-        if results or not tools:
+        if results or must_answer or not tools:
             return Reply(model="mock", text=_write_answer(results))
         calls = [
             ToolCall(id=f"mock_{number}", name=name, arguments=json.dumps(arguments))
@@ -93,38 +94,8 @@ def _period(prompt: str) -> str | None:
 
 
 def _write_answer(results: list[str]) -> str:
-    sentences: list[str] = []
+    outcomes: list[ToolOutcome] = []
     for content in results:
-        try:
-            outcome = ToolOutcome.model_validate_json(content)
-        except ValidationError:
-            continue
-        if isinstance(outcome.result, QueryResult):
-            sentences.append(_describe(outcome.result))
-        elif isinstance(outcome.result, ChartResult):
-            sentences += [_describe(result) for result in outcome.result.data.values()]
-    # Two tools can return the same numbers. Say them once.
-    unique = list(dict.fromkeys(sentences))
-    return " ".join(unique) or "I couldn't work that out from your transactions."
-
-
-def _describe(result: QueryResult) -> str:
-    if result.empty:
-        return result.empty.message
-    if result.covered is None or result.overall is None:
-        return ""
-    metric = "net savings" if result.query.metric == "net" else result.query.metric
-    text = f"Your {metric} {_dates(result.covered)} came to {_dollars(result.overall)}."
-    if result.rows and result.query.group_by != "month":
-        top = result.rows[0]
-        name = top.group.replace("_", " ").lower()
-        text += f" The largest part was {name} at {_dollars(top.value)}."
-    return text
-
-
-def _dates(period: DateRange) -> str:
-    return f"from {period.start:%Y-%m-%d} to {period.end:%Y-%m-%d}"
-
-
-def _dollars(amount: float) -> str:
-    return f"{'-' if amount < 0 else ''}${abs(amount):,.0f}"
+        with suppress(ValidationError):
+            outcomes.append(ToolOutcome.model_validate_json(content))
+    return describe(outcomes) or "I couldn't work that out from your transactions."

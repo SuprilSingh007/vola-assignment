@@ -47,8 +47,13 @@ type Message = dict[str, Any] | Reply
 
 
 class LLM(Protocol):
-    def complete(self, messages: list[Message], tools: list[dict[str, Any]]) -> Reply:
-        """Return the next reply, or raise `LLMUnavailableError`."""
+    def complete(
+        self, messages: list[Message], tools: list[dict[str, Any]], *, must_answer: bool = False
+    ) -> Reply:
+        """Return the next reply, or raise `LLMUnavailableError`.
+
+        `must_answer` asks for text and no more tool calls.
+        """
         ...
 
 

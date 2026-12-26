@@ -104,7 +104,7 @@ class QueryResult(BaseModel):
     query: Query
     requested: DateRange
     # The part of `requested` the user has data for. Averages and zero months are based on this.
-    covered: DateRange | None
+    covered: DateRange | None = None
     months_covered: int
     transaction_count: int
     # The aggregate over everything selected, including groups that top_n left out.

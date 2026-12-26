@@ -85,7 +85,8 @@ _TOOLS = {
         plot_monthly_spending_trend,
     ),
     "plot_category_breakdown": _chart(
-        "Donut chart of spending by parent category. Answers: where is my money going?",
+        "Donut chart comparing all parent categories. Answers: where is my money going? For a "
+        "question about one category, use plot_top_subcategories instead.",
         CategoryBreakdownArguments,
         plot_category_breakdown,
     ),
@@ -95,8 +96,8 @@ _TOOLS = {
         plot_income_vs_expense,
     ),
     "plot_top_subcategories": _chart(
-        "Ranked bars inside one parent category. Answers: what exactly am I spending on in this "
-        "category?",
+        "Ranked bars of what is inside one parent category. The chart for any question about a "
+        "single category, such as food or travel.",
         TopSubcategoriesArguments,
         plot_top_subcategories,
     ),

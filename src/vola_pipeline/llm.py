@@ -45,6 +45,10 @@ TRIES: dict[FailureKind, int] = {
 STOP: set[FailureKind] = {"bad_key", "no_connection"}
 FIRST_WAIT_SECONDS = 1.0
 MAX_WAIT_SECONDS = 8.0  # beyond this, another model is quicker than waiting
+LAST_ROUND = (
+    "You can't call any more tools. Answer my question now with the results you have, and say what "
+    "is missing."
+)
 MAX_OUTPUT_TOKENS = 4000  # includes the model's reasoning
 
 logger = logging.getLogger(__name__)
@@ -78,7 +82,9 @@ class OpenRouterLLM:
             else None
         )
 
-    def complete(self, messages: list[Message], tools: list[dict[str, Any]]) -> Reply:
+    def complete(
+        self, messages: list[Message], tools: list[dict[str, Any]], *, must_answer: bool = False
+    ) -> Reply:
         if self._client is None:
             raise LLMUnavailableError("OPENROUTER_API_KEY is not set")
 
@@ -86,7 +92,7 @@ class OpenRouterLLM:
         for model in self._models:
             for tried in itertools.count(1):
                 try:
-                    reply = self._ask(self._client, model, messages, tools)
+                    reply = self._ask(self._client, model, messages, tools, must_answer)
                     return reply.model_copy(update={"failed_attempts": failed})
                 except _RequestFailed as failure:
                     kind, wait = failure.kind, _wait_seconds(tried, failure.wait_hint)
@@ -105,6 +111,7 @@ class OpenRouterLLM:
         model: str,
         messages: list[Message],
         tools: list[dict[str, Any]],
+        must_answer: bool,
     ) -> Reply:
         body: dict[str, Any] = {
             "model": model,
@@ -118,7 +125,12 @@ class OpenRouterLLM:
             },
         }
         if tools:
+            # Sent even when they may not be used, because the conversation refers to them.
             body["tools"] = tools
+            if must_answer:
+                body["tool_choice"] = "none"
+                # Without being told, some models want one more tool and then reply with nothing.
+                body["messages"].append({"role": "user", "content": LAST_ROUND})
         try:
             # The raw text, because the library accepts replies that miss required parts.
             response = client.chat.completions.with_raw_response.create(**body)

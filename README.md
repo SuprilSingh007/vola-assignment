@@ -15,6 +15,24 @@ cp .env.example .env   # then add your OpenRouter key, or set MOCK_LLM=1
 A question costs well under a cent, but the key needs a little credit: the input guard has no free
 model that works reliably. Without credit, use `MOCK_LLM=1`.
 
+## Use
+
+```python
+from pathlib import Path
+
+from vola_pipeline.data import load_transactions
+from vola_pipeline.pipeline import TransactionRAGPipeline
+
+pipeline = TransactionRAGPipeline(df=load_transactions(Path("assessment_transaction_data.xlsx")))
+result = pipeline.run(user_id="usr_a1b2c3d4", prompt="What did I spend the most on last month?")
+```
+
+Or from the command line:
+
+```bash
+uv run python -m vola_pipeline usr_a1b2c3d4 "What did I spend the most on last month?"
+```
+
 ## Checks
 
 ```bash
@@ -132,3 +150,26 @@ statistics instead.
 
 **Questions over 4,000 characters are cut between words, with a warning.** The guard checks exactly the
 text that is passed on.
+
+**The agent loop is written by hand, on purpose** (`pipeline.py`). I, Supril, decided to use a manual
+loop instead of a library such as LangChain. This is an educational project, and I want every step of
+the reasoning to be visible and easy to explain: the model asks for tools, we run them, and it answers.
+After five rounds of tool calls it has to answer.
+
+- The loop is about 30 lines, so a library would save little. Pydantic AI, the best fit we found, adds
+  12 packages, LangGraph 25 and LiteLLM 42.
+- A library wouldn't make the important decisions for us. How much history to keep, which tools exist,
+  what is refused and what each user can reach would still be our own code.
+- The cost is that we maintain retries, fallback and limits ourselves. For several agents working
+  together, or steps that need a person's approval, I would switch to Pydantic AI.
+
+**The model sees a short profile, the tool results and the question.** It never sees raw tables, file
+paths or the user's name; our code adds the name to the result. `data_summary` holds the same results
+the model saw, so an answer can be checked against it.
+
+**`run` always returns a result.** If the model fails, the user gets the results gathered so far in
+plain sentences, or their key figures if there are none, and a flag says so. A failing chart doesn't
+stop the rest of the answer. If a model gets every tool call wrong twice in a row, we stop asking it.
+
+**Tool descriptions decide which chart appears.** With vaguer ones, the model showed the wrong chart
+for two of six food questions. After the change, 56 of 56 live answers had the right charts.

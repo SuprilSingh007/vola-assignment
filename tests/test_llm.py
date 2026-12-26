@@ -8,7 +8,7 @@ import httpx2
 import pytest
 
 from vola_pipeline.config import Settings
-from vola_pipeline.llm import MAX_WAIT_SECONDS, OpenRouterLLM, create_llm
+from vola_pipeline.llm import LAST_ROUND, MAX_WAIT_SECONDS, OpenRouterLLM, create_llm
 from vola_pipeline.messages import LLMUnavailableError, Message, Reply, ToolCall
 from vola_pipeline.mock_llm import MockLLM
 from vola_pipeline.openrouter import BASE_URL
@@ -339,3 +339,16 @@ def test_a_missing_key_fails_when_asked_and_not_at_startup() -> None:
 @pytest.mark.parametrize(("mock", "expected"), [(True, MockLLM), (False, OpenRouterLLM)])
 def test_the_setting_chooses_the_client(mock: bool, expected: Callable[..., Any]) -> None:
     assert type(create_llm(Settings(mock_llm=mock, openrouter_api_key=KEY))) is expected
+
+
+def test_a_forced_answer_keeps_the_tools_but_forbids_calling_them() -> None:
+    network = Network(reply(), reply())
+    llm = network.llm()
+    llm.complete(QUESTION, TOOLS, must_answer=True)
+    llm.complete(QUESTION, TOOLS)
+    forced, normal = network.bodies
+
+    assert (forced["tools"], forced["tool_choice"]) == (TOOLS, "none")
+    assert forced["messages"] == [*QUESTION, {"role": "user", "content": LAST_ROUND}]
+    assert "tool_choice" not in normal
+    assert normal["messages"] == QUESTION
