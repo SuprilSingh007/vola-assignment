@@ -106,6 +106,8 @@ def check_input(
 ) -> InputCheck:
     # Anything after the cut never reaches a model, so it doesn't need checking either.
     text = prompt.strip() if isinstance(prompt, str) else ""
+    # Half a character pair can't be sent anywhere. It becomes a question mark.
+    text = text.encode("utf-8", errors="replace").decode()
     flags: list[Flag] = []
     if len(text) > MAX_PROMPT_CHARACTERS:
         text = _shorten(text)

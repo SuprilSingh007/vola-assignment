@@ -7,6 +7,9 @@ A failed request is tried again after a growing wait, and then the next model ta
     next model  timeouts, no credit, a rejected request, or a wait that would take too long
     stop        a bad key or no connection, because every model would fail the same way
 
+A model that fails five times in a row is skipped for a minute (`breaker`). All of it has to fit in
+the request's `Allowance` of time and tokens.
+
 Errors and logs hold the model and the kind of failure, never messages or the server's own text.
 """
 
@@ -22,18 +25,20 @@ import httpx2
 import openai
 from pydantic import BaseModel, Field, ValidationError
 
+from vola_pipeline.breaker import CircuitBreaker
 from vola_pipeline.config import Settings
+from vola_pipeline.limits import LLM, Allowance, estimate_tokens
 from vola_pipeline.messages import (
-    LLM,
     FailedAttempt,
     FailureKind,
     LLMUnavailableError,
     Message,
     Reply,
     ToolCall,
+    UnavailableFlag,
 )
 from vola_pipeline.mock_llm import MockLLM
-from vola_pipeline.openrouter import BASE_URL, data_policy
+from vola_pipeline.openrouter import BASE_URL, data_policy, read_before
 
 # Tries per model by kind of failure. Anything not listed goes to the next model at once.
 TRIES: dict[FailureKind, int] = {
@@ -43,13 +48,15 @@ TRIES: dict[FailureKind, int] = {
     "malformed": 2,
 }
 STOP: set[FailureKind] = {"bad_key", "no_connection"}
+# A rejected request says something about the request, and no credit or a bad key about our account.
+COUNTS_AGAINST_MODEL: set[FailureKind] = {"rate_limited", "server_error", "timeout", "malformed"}
+GATEWAY = "openrouter"  # fails for every model at once when there is no connection
 FIRST_WAIT_SECONDS = 1.0
 MAX_WAIT_SECONDS = 8.0  # beyond this, another model is quicker than waiting
 LAST_ROUND = (
     "You can't call any more tools. Answer my question now with the results you have, and say what "
     "is missing."
 )
-MAX_OUTPUT_TOKENS = 4000  # includes the model's reasoning
 
 logger = logging.getLogger(__name__)
 
@@ -65,8 +72,12 @@ class OpenRouterLLM:
         *,
         transport: httpx2.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """`transport` and `sleep` are only replaced in tests."""
+        """`transport`, `sleep` and `clock` are only replaced in tests."""
+        self._clock = clock
+        self._breaker = CircuitBreaker(clock=clock)
+        self._timeout = settings.llm_timeout_seconds
         self._models = settings.openrouter_models
         self._sleep = sleep
         key = settings.openrouter_api_key
@@ -74,7 +85,6 @@ class OpenRouterLLM:
             openai.OpenAI(
                 api_key=key.get_secret_value(),
                 base_url=BASE_URL,
-                timeout=settings.llm_timeout_seconds,
                 max_retries=0,  # the library's own retries would multiply ours and hide them
                 http_client=httpx2.Client(transport=transport) if transport else None,
             )
@@ -83,73 +93,119 @@ class OpenRouterLLM:
         )
 
     def complete(
-        self, messages: list[Message], tools: list[dict[str, Any]], *, must_answer: bool = False
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]],
+        *,
+        must_answer: bool = False,
+        allowance: Allowance | None = None,
     ) -> Reply:
         if self._client is None:
             raise LLMUnavailableError("OPENROUTER_API_KEY is not set")
 
+        allowance = allowance or Allowance(clock=self._clock)
+        input_tokens = estimate_tokens(messages, tools)
         failed: list[FailedAttempt] = []
         for model in self._models:
             for tried in itertools.count(1):
+                if not self._breaker.allows(model):
+                    failed.append(FailedAttempt(model=model, kind="circuit_open"))
+                    break
+                if not self._breaker.allows(GATEWAY):
+                    failed.append(FailedAttempt(model=GATEWAY, kind="circuit_open"))
+                    raise _unavailable(failed)
+                if allowance.seconds_left <= 0:
+                    raise _unavailable(failed, flag="request_timeout")
+                output_tokens = allowance.output_tokens(input_tokens)
+                if not output_tokens:
+                    raise _unavailable(failed, flag="token_budget_exceeded")
+
+                body = _request(model, messages, tools, must_answer, output_tokens)
                 try:
-                    reply = self._ask(self._client, model, messages, tools, must_answer)
-                    return reply.model_copy(update={"failed_attempts": failed})
+                    reply = self._ask(
+                        self._client, body, min(self._timeout, allowance.seconds_left)
+                    )
                 except _RequestFailed as failure:
                     kind, wait = failure.kind, _wait_seconds(tried, failure.wait_hint)
+                    # After a timeout we don't know what it cost, so we count the whole input.
+                    allowance.spend(input_tokens if kind == "timeout" else failure.tokens)
+                else:
+                    allowance.spend(reply.input_tokens + reply.output_tokens)
+                    self._breaker.succeeded(model)
+                    self._breaker.succeeded(GATEWAY)
+                    return reply.model_copy(update={"failed_attempts": failed})
+
                 failed.append(FailedAttempt(model=model, kind=kind))
                 logger.warning("LLM attempt failed: model=%s kind=%s", model, kind)
+                if kind == "no_connection":
+                    self._breaker.failed(GATEWAY)
+                elif kind in COUNTS_AGAINST_MODEL:
+                    self._breaker.failed(model)
+                if kind in STOP and tried >= TRIES.get(kind, 1):
+                    raise _unavailable(failed)
                 if tried >= TRIES.get(kind, 1) or wait > MAX_WAIT_SECONDS:
                     break
+                if wait >= allowance.seconds_left:
+                    raise _unavailable(failed, flag="request_timeout")
                 self._sleep(wait)
-            if kind in STOP:
-                break
-        raise LLMUnavailableError(_summary(failed), failed)
+        raise _unavailable(failed)
 
-    def _ask(
-        self,
-        client: openai.OpenAI,
-        model: str,
-        messages: list[Message],
-        tools: list[dict[str, Any]],
-        must_answer: bool,
-    ) -> Reply:
-        body: dict[str, Any] = {
-            "model": model,
-            "messages": [_to_wire(message, model) for message in messages],
-            "max_tokens": MAX_OUTPUT_TOKENS,
-            "extra_body": {
-                # Low effort: the engine does the arithmetic, so long reasoning only adds cost.
-                "reasoning": {"effort": "low"},
-                # require_parameters: skip providers that would ignore our tools.
-                "provider": {"require_parameters": True, **data_policy(model)},
-            },
-        }
-        if tools:
-            # Sent even when they may not be used, because the conversation refers to them.
-            body["tools"] = tools
-            if must_answer:
-                body["tool_choice"] = "none"
-                # Without being told, some models want one more tool and then reply with nothing.
-                body["messages"].append({"role": "user", "content": LAST_ROUND})
+    def _ask(self, client: openai.OpenAI, body: dict[str, Any], timeout: float) -> Reply:
+        deadline = self._clock() + timeout
         try:
             # The raw text, because the library accepts replies that miss required parts.
-            response = client.chat.completions.with_raw_response.create(**body)
-            text = response.http_response.text
-        except openai.APITimeoutError:  # a kind of APIConnectionError, so it has to come first
+            with client.chat.completions.with_streaming_response.create(
+                **body, timeout=timeout
+            ) as response:
+                text = read_before(response.iter_bytes(), deadline, self._clock)
+        except (openai.APITimeoutError, httpx2.TimeoutException):
             raise _RequestFailed("timeout") from None
         except openai.APIConnectionError:
             raise _RequestFailed("no_connection") from None
+        except httpx2.HTTPError:  # the connection broke halfway through the reply
+            raise _RequestFailed("server_error") from None
         except openai.APIStatusError as error:
             raise _RequestFailed(
                 _kind_of(error.status_code), _wait_hint(error.response.headers)
             ) from None
-        return _read(text, model)
+        return _read(text, body["model"])
+
+
+def _request(
+    model: str,
+    messages: list[Message],
+    tools: list[dict[str, Any]],
+    must_answer: bool,
+    output_tokens: int,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": [_to_wire(message, model) for message in messages],
+        "max_tokens": output_tokens,
+        "extra_body": {
+            # Low effort: the engine does the arithmetic, so long reasoning only adds cost.
+            "reasoning": {"effort": "low"},
+            # require_parameters: skip providers that would ignore our tools.
+            "provider": {"require_parameters": True, **data_policy(model)},
+        },
+    }
+    if tools:
+        # Sent even when they may not be used, because the conversation refers to them.
+        body["tools"] = tools
+        if must_answer:
+            body["tool_choice"] = "none"
+            # Without being told, some models want one more tool and then reply with nothing.
+            body["messages"].append({"role": "user", "content": LAST_ROUND})
+    return body
 
 
 class _RequestFailed(Exception):
-    def __init__(self, kind: FailureKind, wait_hint: float | None = None) -> None:
+    def __init__(
+        self, kind: FailureKind, wait_hint: float | None = None, *, tokens: int = 0
+    ) -> None:
         self.kind: FailureKind = kind
         self.wait_hint = wait_hint
+        self.tokens = tokens  # what it cost all the same
         super().__init__(kind)
 
 
@@ -204,7 +260,8 @@ def _read(text: str, model: str) -> Reply:
     answer = (message.content or "").strip()
     if choice.finish_reason == "length" or not (answer or message.tool_calls):
         # Cut off or empty. A cut-off answer could end in the middle of a number.
-        raise _RequestFailed("malformed")
+        usage = response.usage
+        raise _RequestFailed("malformed", tokens=usage.prompt_tokens + usage.completion_tokens)
     return Reply(
         model=model,
         text=answer or None,
@@ -288,5 +345,11 @@ def _to_wire(message: Message, model: str) -> dict[str, Any]:
     return wire
 
 
-def _summary(failed: list[FailedAttempt]) -> str:
-    return "no model replied: " + ", ".join(f"{each.model} {each.kind}" for each in failed)
+def _unavailable(
+    failed: list[FailedAttempt], *, flag: UnavailableFlag | None = None
+) -> LLMUnavailableError:
+    if flag is None:
+        nothing_called = all(each.kind == "circuit_open" for each in failed)
+        flag = "llm_circuit_open" if nothing_called else "llm_unavailable"
+    attempts = ", ".join(f"{each.model} {each.kind}" for each in failed)
+    return LLMUnavailableError(f"no model replied: {attempts or flag}", failed, flag=flag)

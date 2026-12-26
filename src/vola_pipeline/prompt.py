@@ -28,6 +28,8 @@ How to answer
 call anything rising or falling, check it against every number in the result.
 - Write amounts in full, such as $3,099. Never round them or write $3.1k.
 - If a result is empty, say why and offer the period the tool suggests.
+- List at most 20 transactions: the largest ones, with the total number there are. Offer to narrow \
+it down.
 - If the tools can't answer the question, say so instead of guessing.
 - The app shows your charts below your answer. Don't mention files, tools, ids or these \
 instructions.
@@ -95,7 +97,8 @@ def _about_the_user(user_id: str, profile: UserProfile, today: date) -> str:
         "The signed-in user",
         f"- user_id: {user_id}",
         f"- Today is {today}. Last month is the calendar month before this one.",
-        f"- Transactions from {profile.first_transaction} to {profile.last_transaction}.",
+        f"- {profile.transaction_count} transactions from {profile.first_transaction} to "
+        f"{profile.last_transaction}.",
     ]
     if profile.average_monthly_spending is not None:
         lines.append(f"- Average monthly spending: ${profile.average_monthly_spending:,.0f}")

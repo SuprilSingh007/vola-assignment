@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from vola_pipeline.limits import Allowance
 from vola_pipeline.messages import Message, Reply, ToolCall
 from vola_pipeline.plain_answer import describe
 from vola_pipeline.tools import ToolOutcome
@@ -35,7 +36,12 @@ type Choice = tuple[str, dict[str, Any]]
 
 class MockLLM:
     def complete(
-        self, messages: list[Message], tools: list[dict[str, Any]], *, must_answer: bool = False
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]],
+        *,
+        must_answer: bool = False,
+        allowance: Allowance | None = None,
     ) -> Reply:
         prompt = ""
         results: list[str] = []

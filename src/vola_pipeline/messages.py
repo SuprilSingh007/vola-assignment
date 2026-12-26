@@ -1,6 +1,6 @@
 """What goes to and comes from a language model, whichever one is behind it."""
 
-from typing import Any, Literal, Protocol
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -13,6 +13,11 @@ FailureKind = Literal[
     "rejected",
     "bad_key",
     "no_connection",
+    "circuit_open",  # not called, because it kept failing
+]
+# Why there is no answer. The pipeline reports it as a guardrail flag.
+UnavailableFlag = Literal[
+    "llm_unavailable", "llm_circuit_open", "request_timeout", "token_budget_exceeded"
 ]
 
 
@@ -46,20 +51,16 @@ class Reply(BaseModel):
 type Message = dict[str, Any] | Reply
 
 
-class LLM(Protocol):
-    def complete(
-        self, messages: list[Message], tools: list[dict[str, Any]], *, must_answer: bool = False
-    ) -> Reply:
-        """Return the next reply, or raise `LLMUnavailableError`.
-
-        `must_answer` asks for text and no more tool calls.
-        """
-        ...
-
-
 class LLMUnavailableError(Exception):
     """No model gave a usable reply. The message is safe to log."""
 
-    def __init__(self, reason: str, failed_attempts: list[FailedAttempt] | None = None) -> None:
+    def __init__(
+        self,
+        reason: str,
+        failed_attempts: list[FailedAttempt] | None = None,
+        *,
+        flag: UnavailableFlag = "llm_unavailable",
+    ) -> None:
         self.failed_attempts = failed_attempts or []
+        self.flag: UnavailableFlag = flag
         super().__init__(reason)

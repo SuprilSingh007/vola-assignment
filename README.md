@@ -235,3 +235,37 @@ period when nothing was found. Both are flagged as `insufficient_data`.
 **What these checks can't see:** a real number with a wrong description ("$2,122 on food" when it was
 housing), vague words such as "doubled", and small counts that the model made itself ("positive in four
 months").
+
+**Each request gets one allowance of time and tokens** (`limits.py`), shared by all its model calls,
+retries and corrections. When it runs out, the user gets the figures found so far in plain sentences,
+and a flag says which limit was reached. All limits are settings in `.env`.
+
+| Limit | Default | Why |
+|---|---|---|
+| Tokens, input and output together | 40,000 | Normal questions used 4,000 to 16,000, the heaviest 27,000 |
+| One reply | 20 seconds | Leaves time for a second model |
+| The whole request | 45 seconds | The last 10 are kept for checking the answer |
+
+**Tokens are limited in three steps.** The start of the conversation may take a quarter of the budget, so
+the oldest questions are left out first. When there is no room for another round of tools, the model has
+to answer from what it has. If even an answer doesn't fit, nothing is sent. The size is estimated from the
+number of characters, on the high side, because every model counts tokens in its own way; what is
+subtracted afterwards is the real number.
+
+**A timeout covers the whole reply.** The HTTP library's own timeout starts again with every byte: in our
+test, a one-second timeout let a slow reply take four. We read replies piece by piece against a clock.
+
+**A circuit breaker skips a model that failed five times in a row** (`breaker.py`), so that users don't all
+wait for a model that is down. After a minute one request tries it again. A lost connection counts for all
+models at once. Refused requests don't count, or one user's strange questions could switch a model off for
+everyone. The decision models have a breaker too. It is about 50 lines, so we didn't add a library. Each
+server process keeps its own count.
+
+**Every request is one line in `logs/audit.jsonl`** (`audit.py`): time, `user_id`, question, answer (first
+500 characters), latency, flags and tokens. If the line can't be written, the user still gets the answer.
+
+**Names are replaced before anything is written.** The list comes from the data itself, for all users, and
+also matches other spellings ("trader joes", "José") and single words ("Delta"). A name that isn't in the
+data, or is misspelled ("Starbuks"), isn't recognized. A language model for names would find more, but it
+is a large dependency and also misses some. The file grows without limit; in production we would send the
+lines to a log service with a retention period.

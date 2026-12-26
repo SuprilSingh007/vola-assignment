@@ -30,9 +30,13 @@ class Settings(BaseSettings):
         "anthropic/claude-haiku-5.5",
         "nvidia/nemotron-3.5-super-vl:free",
     )
-    llm_timeout_seconds: float = Field(default=30, gt=0)
+    llm_timeout_seconds: float = Field(default=20, gt=0)  # for one reply
+    # For everything together. The last 10 seconds are kept for checking the answer.
+    request_timeout_seconds: float = Field(default=45, gt=10)
+    token_budget: int = Field(default=40_000, gt=0)  # input and output of one request together
     mock_llm: bool = False
     output_dir: Path = Path("output")
+    audit_log: Path = Path("logs/audit.jsonl")
 
     @field_validator("openrouter_models", mode="before")
     @classmethod

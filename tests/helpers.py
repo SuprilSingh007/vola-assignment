@@ -27,3 +27,13 @@ def make_rows(*rows: tuple[str, int, str, str]) -> pd.DataFrame:
             }
         )
     )
+
+
+class Clock:
+    """A clock that only moves when a test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now

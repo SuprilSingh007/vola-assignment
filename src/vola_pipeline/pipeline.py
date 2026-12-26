@@ -10,6 +10,7 @@
 exception.
 """
 
+import itertools
 import json
 import logging
 import time
@@ -19,11 +20,12 @@ from typing import Any
 import pandas as pd
 from pydantic import BaseModel
 
+from vola_pipeline.audit import AuditLog, Redactor
 from vola_pipeline.cache import Exchange, UserCache, VizState, data_version
 from vola_pipeline.charts import AXES, ChartResult
 from vola_pipeline.config import Settings
 from vola_pipeline.data import prepare_transactions
-from vola_pipeline.decisions import JudgeUnavailableError
+from vola_pipeline.decisions import MODELS, TIMEOUT_SECONDS, JudgeUnavailableError
 from vola_pipeline.errors import ErrorDetail
 from vola_pipeline.grounding import Problem, find_problems
 from vola_pipeline.input_guard import (
@@ -32,8 +34,9 @@ from vola_pipeline.input_guard import (
     check_input,
     create_input_judge,
 )
+from vola_pipeline.limits import LLM, Allowance, estimate_tokens
 from vola_pipeline.llm import create_llm
-from vola_pipeline.messages import LLM, LLMUnavailableError, Message, ToolCall
+from vola_pipeline.messages import LLMUnavailableError, Message, ToolCall
 from vola_pipeline.output_guard import (
     OFFENSIVE_AT,
     OutputJudge,
@@ -51,6 +54,10 @@ MAX_TOOL_ROUNDS = 5
 MAX_CALLS_PER_ROUND = 12
 # The model gets one chance to correct itself after a round in which every call was wrong.
 MAX_FAILED_ROUNDS = 2
+# Instructions, tools, history and question together may take this part of the token budget.
+MAX_START_SHARE = 0.25
+# Kept back from the request's time, so that a late answer can still be checked.
+ANSWER_CHECK_SECONDS = len(MODELS) * TIMEOUT_SECONDS
 
 SHORTENED = (
     f"Your question was longer than {MAX_PROMPT_CHARACTERS:,} characters, "
@@ -116,6 +123,7 @@ class TransactionRAGPipeline:
         self._llm = llm or create_llm(self._settings)
         self._input_judge = input_judge or create_input_judge(self._settings)
         self._output_judge = output_judge or create_output_judge(self._settings)
+        self._audit = AuditLog(self._settings.audit_log, Redactor(self._transactions))
         self._tools = tool_definitions()
         self._data_version = data_version(self._transactions)
         self.cache = cache or UserCache()
@@ -126,8 +134,12 @@ class TransactionRAGPipeline:
         The caller must have checked who is signed in: this trusts `user_id`.
         """
         started = time.perf_counter()
+        allowance = Allowance(
+            seconds=self._settings.request_timeout_seconds - ANSWER_CHECK_SECONDS,
+            tokens=self._settings.token_budget,
+        )
         try:
-            result = self._run(user_id, prompt)
+            result = self._run(user_id, prompt, allowance)
         except UnknownUserError as error:
             result = PipelineResult(
                 user_name=None,
@@ -145,10 +157,18 @@ class TransactionRAGPipeline:
                 error=ErrorDetail(code="internal_error", message=BROKEN),
             )
         result.latency_ms = round((time.perf_counter() - started) * 1000)
+        self._audit.write(
+            user_id=user_id,
+            prompt=prompt,
+            response=result.response,
+            latency_ms=result.latency_ms,
+            flags=result.guardrail_flags,
+            tokens=allowance.tokens_used,
+        )
         # `error` only appears when there is one, so a normal result has exactly the agreed keys.
         return result.model_dump(mode="json", exclude=None if result.error else {"error"})
 
-    def _run(self, user_id: str, prompt: str) -> PipelineResult:
+    def _run(self, user_id: str, prompt: str, allowance: Allowance) -> PipelineResult:
         scope = open_scope(self._transactions, user_id)
         profile, cache_hit = self.cache.profile(
             user_id, self._data_version, lambda: build_profile(scope)
@@ -167,13 +187,13 @@ class TransactionRAGPipeline:
 
         if check.verdict == "passed":
             try:
-                answer = self._ask_model(scope, profile, history, check.prompt, work)
+                answer = self._ask_model(scope, profile, history, check.prompt, work, allowance)
                 # Only real answers. Refused questions must not become examples for later ones.
                 self.cache.remember(
                     user_id, _exchange(check.prompt, work, answer), _last_chart(work.outcomes)
                 )
-            except LLMUnavailableError:
-                work.flag("llm_unavailable")
+            except LLMUnavailableError as error:
+                work.flag(error.flag)
                 answer = _answer_without_model(scope, work)
             except _NoAnswerError as error:
                 work.flag(error.flag)
@@ -203,29 +223,38 @@ class TransactionRAGPipeline:
         history: list[Exchange],
         question: str,
         work: _Work,
+        allowance: Allowance,
     ) -> str:
         """Get an answer that passes the checks, or raise."""
-        messages = build_messages(
-            question,
-            user_id=scope.user_id,
-            profile=profile,
-            today=scope.today,
-            history=history,
-            last_chart=self.cache.viz_state(scope.user_id),
-        )
+        while True:
+            messages = build_messages(
+                question,
+                user_id=scope.user_id,
+                profile=profile,
+                today=scope.today,
+                history=history,
+                last_chart=self.cache.viz_state(scope.user_id),
+            )
+            # Every round sends the start of the conversation again, so it may only be a part of
+            # the budget. The oldest questions go first.
+            size = estimate_tokens(messages, self._tools)
+            if not history or size <= self._settings.token_budget * MAX_START_SHARE:
+                break
+            history = history[1:]
+            work.flag("history_shortened")
 
         def problems_in(answer: str) -> list[Problem]:
             return find_problems(
                 answer, work.outcomes, profile=profile, today=scope.today, question=question
             )
 
-        answer = self._converse(scope, messages, work)
+        answer = self._converse(scope, messages, work, allowance)
         if problems := problems_in(answer):
             messages += [
                 {"role": "assistant", "content": answer},
                 {"role": "user", "content": correction(problems)},
             ]
-            answer = self._converse(scope, messages, work)
+            answer = self._converse(scope, messages, work, allowance)
             if problems_in(answer):
                 raise _NoAnswerError("ungrounded_answer_blocked")
             work.flag("ungrounded_answer_corrected")
@@ -238,16 +267,24 @@ class TransactionRAGPipeline:
             raise _NoAnswerError("offensive_answer_blocked")
         return answer
 
-    def _converse(self, scope: UserScope, messages: list[Message], work: _Work) -> str:
+    def _converse(
+        self, scope: UserScope, messages: list[Message], work: _Work, allowance: Allowance
+    ) -> str:
         """Let the model call tools until it answers. Adds the tool calls to `messages`."""
         failed_rounds = 0
-        for _ in range(MAX_TOOL_ROUNDS):
-            reply = self._llm.complete(messages, self._tools)
-            if not reply.tool_calls:
+        for number in itertools.count(1):
+            # Better an answer from the results so far than none at all.
+            must_answer = number > MAX_TOOL_ROUNDS or not allowance.has_room_for_tools(
+                estimate_tokens(messages, self._tools)
+            )
+            reply = self._llm.complete(
+                messages, self._tools, must_answer=must_answer, allowance=allowance
+            )
+            if must_answer or not reply.tool_calls:
                 break
             outcomes = [
-                self._run_call(scope, call, number)
-                for number, call in enumerate(reply.tool_calls, start=1)
+                self._run_call(scope, call, position)
+                for position, call in enumerate(reply.tool_calls, start=1)
             ]
             work.keep(outcomes)
             if any(outcome.error and outcome.error.code == "cross_user" for outcome in outcomes):
@@ -260,8 +297,6 @@ class TransactionRAGPipeline:
                 _tool_message(call, outcome)
                 for call, outcome in zip(reply.tool_calls, outcomes, strict=True)
             ]
-        else:
-            reply = self._llm.complete(messages, self._tools, must_answer=True)
         if reply.text is None or reply.tool_calls:
             raise _NoAnswerError
         return reply.text

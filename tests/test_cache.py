@@ -5,7 +5,7 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from tests.helpers import JOSE, SARAH, make_rows
+from tests.helpers import JOSE, SARAH, Clock, make_rows
 from vola_pipeline.cache import (
     CONVERSATION_SECONDS,
     MAX_ANSWER_CHARACTERS,
@@ -24,13 +24,6 @@ from vola_pipeline.profile import UserProfile
 CHART = VizState(chart="category_breakdown", axes=("a", "b"), filters={"period": "last_month"})
 
 
-class Clock:
-    now = 0.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
 class Builder:
     """Makes profiles and counts how often it had to."""
 
@@ -44,6 +37,7 @@ class Builder:
             name=self.name,
             first_transaction=date(2025, 5, 1),
             last_transaction=date(2025, 12, 31),
+            transaction_count=3,
             top_categories=[],
             average_monthly_spending=100.5,
         )

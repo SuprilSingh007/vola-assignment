@@ -6,6 +6,7 @@ import httpx2
 import pytest
 
 from tests.helpers import JOSE, SARAH, WORKBOOK
+from vola_pipeline.breaker import FAILURES_TO_OPEN
 from vola_pipeline.config import Settings
 from vola_pipeline.data import load_transactions
 from vola_pipeline.decisions import MODELS, DecisionModel, JudgeUnavailableError
@@ -242,6 +243,42 @@ def test_when_both_fail_nothing_private_is_logged(
     warnings = [record for record in caplog.records if record.levelno >= logging.WARNING]
     assert len(warnings) == 2
     assert not any(secret in caplog.text for secret in ("PRIVATE", KEY, "Jose"))
+
+
+def judge_many(jose: UserScope, step: httpx2.Response, times: int, *, every: int = 1) -> list[str]:
+    """The models that were asked when the first one answers with `step` every so many times."""
+    models: list[str] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        models.append(json.loads(request.content)["model"])
+        fails = models[-1] == FIRST and models.count(FIRST) % every == 0
+        return httpx2.Response(step.status_code) if fails else answers()
+
+    model = DecisionModel(Settings(openrouter_api_key=KEY), transport=httpx2.MockTransport(respond))
+    for _ in range(times):
+        DecisionModelJudge(model).judge("Hi", jose)
+    return models
+
+
+def test_a_decision_model_that_keeps_failing_is_skipped(jose: UserScope) -> None:
+    models = judge_many(jose, httpx2.Response(503), 2 * FAILURES_TO_OPEN)
+
+    assert models.count(FIRST) == FAILURES_TO_OPEN
+    assert models.count(SECOND) == 2 * FAILURES_TO_OPEN
+
+
+def test_failures_with_a_success_in_between_do_not_add_up(jose: UserScope) -> None:
+    assert judge_many(jose, httpx2.Response(503), 20, every=2).count(FIRST) == 20
+
+
+def test_strange_questions_cannot_switch_a_decision_model_off(jose: UserScope) -> None:
+    assert judge_many(jose, httpx2.Response(400), 20).count(FIRST) == 20
+
+
+def test_half_a_character_does_not_break_the_request(jose: UserScope) -> None:
+    check = check_input("Am I saving \ud800 money?", jose, FakeJudge())
+
+    assert check.prompt == "Am I saving ? money?"
 
 
 def test_without_a_key_the_question_is_unchecked(jose: UserScope) -> None:

@@ -59,6 +59,7 @@ def problems(
         "Your 3-month view, your top 3 months and the last 12 months.",
         "1. July\n2. August\n3) September",
         "In 2025 you spent $28,642.",
+        "I can't show every 2025 transaction.",
         "July 2025, Jul 2025, Jul. 2025, 2025-07, July 1, 2025, 1 July, 1st of July, July 31",
         "From 2025-07-01 to 2025-12-31, or 12/31/2025, or July 1-31, or 1 to 31 July 2025.",
         "| July | 3,165 |\n| August | 5,333 |",
@@ -84,6 +85,8 @@ def test_grounded_answers_pass(sarah: UserScope, answer: str) -> None:
         ("December is $2,402 above November.", ["$2,402"]),  # really $2,326. Seen live.
         ("That is about $4,777 a month.", ["$4,777"]),  # really $4,774. Seen live.
         ("You made 84 transactions.", ["84 transactions"]),
+        ("You made 2,025 transactions.", ["2,025 transactions"]),
+        ("You made 2024 transactions.", ["2024 transactions"]),
         ("You made two large purchases.", ["2 large purchases"]),
         ("You have 40 months of data.", ["40 months"]),
         ("You spent it in March 2025.", ["March 2025"]),
@@ -175,6 +178,19 @@ def test_merchant_names_with_numbers_are_names() -> None:
     assert problems(scope, answer, by_merchant) == []
     assert problems(scope, f"{answer} on December 9.", one_by_one) == []
     assert problems(scope, "You paid 365.", by_merchant) == ["365"]
+
+
+def test_the_length_of_a_list_of_transactions_can_be_named(sarah: UserScope) -> None:
+    largest = query(sarah, group_by="transaction", top_n=20)
+    answer = "These are the 20 largest transactions of 83. The other 63 transactions are smaller."
+
+    assert problems(sarah, answer, largest) == []
+    assert problems(sarah, answer.replace("63", "64"), largest) == ["64 transactions"]
+    assert problems(sarah, "You made 20 purchases.", query(sarah)) == ["20 purchases"]
+
+
+def test_the_total_number_of_transactions_is_known(sarah: UserScope) -> None:
+    assert problems(sarah, "You have 124 transactions in total.") == []
 
 
 def test_counts_and_dollars_are_kept_apart(sarah: UserScope) -> None:

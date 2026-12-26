@@ -1,13 +1,16 @@
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx2
 import pytest
 
+from tests.helpers import Clock
+from vola_pipeline.breaker import FAILURES_TO_OPEN, PAUSE_SECONDS
 from vola_pipeline.config import Settings
+from vola_pipeline.limits import MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS, Allowance, estimate_tokens
 from vola_pipeline.llm import LAST_ROUND, MAX_WAIT_SECONDS, OpenRouterLLM, create_llm
 from vola_pipeline.messages import LLMUnavailableError, Message, Reply, ToolCall
 from vola_pipeline.mock_llm import MockLLM
@@ -18,7 +21,7 @@ FIRST, SECOND = "company/first", "company/second"
 QUESTION: list[Message] = [{"role": "user", "content": "PRIVATE question"}]
 TOOLS = [{"type": "function", "function": {"name": "look_up", "parameters": {}}}]
 
-type Step = httpx2.Response | Exception
+type Step = httpx2.Response | Exception | Callable[[], httpx2.Response]
 
 
 def reply(
@@ -58,21 +61,27 @@ class Network:
         self.steps = list(steps)
         self.requests: list[httpx2.Request] = []
         self.waits: list[float] = []
+        self.clock = Clock()
 
     def llm(self, **settings: Any) -> OpenRouterLLM:
         options = {"openrouter_api_key": KEY, "openrouter_models": (FIRST, SECOND), **settings}
         return OpenRouterLLM(
             Settings(**options),
             transport=httpx2.MockTransport(self._answer),
-            sleep=self.waits.append,
+            sleep=self._wait,
+            clock=self.clock,
         )
+
+    def _wait(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        self.clock.now += seconds
 
     def _answer(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         step = self.steps.pop(0)
         if isinstance(step, Exception):
             raise step
-        return step
+        return step if isinstance(step, httpx2.Response) else step()
 
     @property
     def bodies(self) -> list[dict[str, Any]]:
@@ -352,3 +361,198 @@ def test_a_forced_answer_keeps_the_tools_but_forbids_calling_them() -> None:
     assert forced["messages"] == [*QUESTION, {"role": "user", "content": LAST_ROUND}]
     assert "tool_choice" not in normal
     assert normal["messages"] == QUESTION
+
+
+# Time
+
+
+class Slow(httpx2.SyncByteStream):
+    """A reply that keeps coming in little by little, so that no single wait is long."""
+
+    def __init__(self, clock: Clock, pieces: int) -> None:
+        self._clock = clock
+        self._pieces = pieces
+
+    def __iter__(self) -> Iterator[bytes]:
+        for _ in range(self._pieces):
+            self._clock.now += 1
+            yield b" "
+        yield reply("Late").content
+
+
+@pytest.mark.parametrize(("seconds", "models"), [(9, [FIRST]), (11, [FIRST, SECOND])])
+def test_the_timeout_is_for_the_whole_reply(seconds: int, models: list[str]) -> None:
+    network = Network(reply("On time"))
+    slow = httpx2.Response(200, stream=Slow(network.clock, seconds))
+    network.steps.insert(0, slow)
+    answer = network.llm(llm_timeout_seconds=10).complete(QUESTION, [])
+
+    assert network.models == models
+    assert kinds(answer) == ["timeout"] * (len(models) - 1)
+
+
+def test_a_reply_that_breaks_off_is_a_server_error() -> None:
+    class Broken(httpx2.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield b"{"
+            raise httpx2.RemoteProtocolError("PRIVATE")
+
+    answer = Network(httpx2.Response(200, stream=Broken()), reply()).llm().complete(QUESTION, [])
+
+    assert kinds(answer) == ["server_error"]
+
+
+def test_the_next_model_only_gets_the_time_that_is_left() -> None:
+    network = Network()
+
+    def takes(seconds: float) -> Callable[[], httpx2.Response]:
+        def step() -> httpx2.Response:
+            network.clock.now += seconds
+            raise httpx2.ReadTimeout("")
+
+        return step
+
+    network.steps = [takes(20), takes(15)]
+    with pytest.raises(LLMUnavailableError) as failure:
+        network.llm().complete(QUESTION, [], allowance=Allowance(seconds=35, clock=network.clock))
+
+    assert [request.extensions["timeout"]["read"] for request in network.requests] == [20, 15]
+    assert kinds(failure.value) == ["timeout", "timeout"]
+
+
+def test_when_the_time_is_up_nothing_is_sent() -> None:
+    network = Network()
+    allowance = Allowance(seconds=5, clock=network.clock)
+    network.clock.now += 5
+    with pytest.raises(LLMUnavailableError) as failure:
+        network.llm().complete(QUESTION, [], allowance=allowance)
+
+    assert failure.value.flag == "request_timeout"
+    assert network.requests == []
+
+
+def test_there_is_no_waiting_beyond_the_time_left() -> None:
+    network = Network(error(503, retry_after="6"))
+    with pytest.raises(LLMUnavailableError) as failure:
+        network.llm().complete(QUESTION, [], allowance=Allowance(seconds=5, clock=network.clock))
+
+    assert (failure.value.flag, network.waits) == ("request_timeout", [])
+
+
+# Tokens
+
+
+def test_a_reply_costs_what_the_server_says() -> None:
+    allowance = Allowance(tokens=50_000)
+    Network(reply()).llm().complete(QUESTION, [], allowance=allowance)
+
+    assert allowance.tokens_used == 120
+
+
+def test_the_reply_may_not_be_longer_than_what_is_left() -> None:
+    size = estimate_tokens(QUESTION, TOOLS)
+    network = Network(reply(), reply())
+    llm = network.llm()
+    llm.complete(QUESTION, TOOLS, allowance=Allowance(tokens=size + 900))
+    llm.complete(QUESTION, TOOLS)
+
+    assert [body["max_tokens"] for body in network.bodies] == [900, MAX_OUTPUT_TOKENS]
+
+
+def test_without_enough_tokens_nothing_is_sent() -> None:
+    network = Network()
+    allowance = Allowance(tokens=estimate_tokens(QUESTION, []) + MIN_OUTPUT_TOKENS - 1)
+    with pytest.raises(LLMUnavailableError) as failure:
+        network.llm().complete(QUESTION, [], allowance=allowance)
+
+    assert failure.value.flag == "token_budget_exceeded"
+    assert network.requests == []
+
+
+def test_failed_attempts_cost_tokens_too() -> None:
+    size = estimate_tokens(QUESTION, [])
+    allowance = Allowance()
+    # Rejected and overloaded requests are free. A cut-off reply isn't, nor is one we gave up on.
+    steps: list[Step] = [error(503), reply(finish_reason="length"), httpx2.ReadTimeout(""), reply()]
+    models = (FIRST, SECOND, "company/third")
+    Network(*steps).llm(openrouter_models=models).complete(QUESTION, [], allowance=allowance)
+
+    assert allowance.tokens_used == 120 + size + 120
+
+
+# The circuit breaker
+
+
+def test_a_model_that_keeps_failing_is_skipped_for_a_while() -> None:
+    network = Network(*[httpx2.ReadTimeout(""), reply()] * FAILURES_TO_OPEN, reply(), reply())
+    llm = network.llm()
+    for _ in range(FAILURES_TO_OPEN):
+        llm.complete(QUESTION, [])
+    skipped = llm.complete(QUESTION, [])
+
+    assert skipped.model == SECOND
+    assert kinds(skipped) == ["circuit_open"]
+    assert network.models[-2:] == [SECOND, SECOND]
+
+    network.clock.now += PAUSE_SECONDS
+    assert llm.complete(QUESTION, []).model == FIRST
+
+
+def test_failures_with_a_success_in_between_do_not_add_up() -> None:
+    network = Network(*[error(503), reply()] * 2 * FAILURES_TO_OPEN)
+    llm = network.llm()
+    answers = [llm.complete(QUESTION, []) for _ in range(2 * FAILURES_TO_OPEN)]
+
+    assert {answer.model for answer in answers} == {FIRST}
+
+
+def test_lost_connections_with_a_success_in_between_do_not_add_up() -> None:
+    network = Network(*[httpx2.ConnectError(""), reply()] * 2 * FAILURES_TO_OPEN)
+    llm = network.llm()
+    for _ in range(2 * FAILURES_TO_OPEN):
+        llm.complete(QUESTION, [])
+
+    assert len(network.requests) == 4 * FAILURES_TO_OPEN
+
+
+def test_retries_stop_when_the_breaker_opens() -> None:
+    network = Network(*[error(503)] * 3, reply(), *[error(503)] * 2, reply())
+    llm = network.llm()
+    llm.complete(QUESTION, [])
+    second = llm.complete(QUESTION, [])
+
+    assert kinds(second) == ["server_error", "server_error", "circuit_open"]
+
+
+def test_when_every_model_is_skipped_the_answer_is_immediate() -> None:
+    network = Network(*[httpx2.ReadTimeout("")] * 2 * FAILURES_TO_OPEN)
+    llm = network.llm()
+    for _ in range(FAILURES_TO_OPEN):
+        with pytest.raises(LLMUnavailableError):
+            llm.complete(QUESTION, [])
+    with pytest.raises(LLMUnavailableError) as failure:
+        llm.complete(QUESTION, [])
+
+    assert failure.value.flag == "llm_circuit_open"
+    assert len(network.requests) == 2 * FAILURES_TO_OPEN
+
+
+def test_a_lost_connection_opens_the_breaker_for_every_model() -> None:
+    network = Network(*[httpx2.ConnectError("")] * FAILURES_TO_OPEN)
+    llm = network.llm()
+    for _ in range(3):
+        with pytest.raises(LLMUnavailableError) as failure:
+            llm.complete(QUESTION, [])
+
+    assert len(network.requests) == FAILURES_TO_OPEN
+    assert failure.value.flag == "llm_circuit_open"
+
+
+@pytest.mark.parametrize("status", [400, 402])
+def test_refused_requests_do_not_count(status: int) -> None:
+    network = Network(*[error(status), reply()] * 2 * FAILURES_TO_OPEN)
+    llm = network.llm()
+    for _ in range(2 * FAILURES_TO_OPEN):
+        llm.complete(QUESTION, [])
+
+    assert network.models.count(FIRST) == 2 * FAILURES_TO_OPEN

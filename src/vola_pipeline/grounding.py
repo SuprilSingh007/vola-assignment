@@ -108,6 +108,7 @@ def find_problems(
 def _collect(outcomes: Iterable[ToolOutcome], profile: UserProfile, today: date) -> _Evidence:
     evidence = _Evidence()
     evidence.days |= {today, profile.first_transaction, profile.last_transaction}
+    evidence.transaction_counts.add(profile.transaction_count)
     evidence.amounts |= {row.value for row in profile.top_categories}
     if profile.average_monthly_spending is not None:
         evidence.amounts.add(profile.average_monthly_spending)
@@ -166,6 +167,8 @@ def _add(evidence: _Evidence, result: QueryResult) -> None:
     if query.group_by == "merchant":
         evidence.names |= {row.group for row in result.rows}
     if query.group_by == "transaction":  # "2025-05-26 Target Refund"
+        # "Here are the 20 largest transactions. The other 91 are left out."
+        evidence.transaction_counts |= {len(result.rows), result.groups_left_out}
         for row in result.rows:
             day, _, name = row.group.partition(" ")
             evidence.days.add(date.fromisoformat(day))
@@ -326,8 +329,11 @@ def _ungrounded(text: str, evidence: _Evidence) -> Iterator[str]:
 
     # Digits first, so that "two purchases" and "2 purchases" are the same.
     text = WORD_COUNT.sub(lambda match: WORDS[match[1].lower()], text)
+    years = {year for year, _ in evidence.months}
     for match in COUNT.finditer(text):
-        if _value(match["count"]) not in evidence.transaction_counts:
+        count = _value(match["count"])
+        is_year = count in years and "," not in match["count"]  # "every 2025 transaction"
+        if not is_year and count not in evidence.transaction_counts:
             yield match[0]
     text = COUNT.sub(_blank, text)
     for match in MONTH_COUNT.finditer(text):
@@ -335,7 +341,6 @@ def _ungrounded(text: str, evidence: _Evidence) -> Iterator[str]:
             yield match[0]
     text = MONTH_COUNT.sub(_blank, text)
 
-    years = {year for year, _ in evidence.months}
     for match in PLAIN.finditer(text):
         value = _value(match[0])
         is_year = YEAR.fullmatch(match[0]) is not None and value in years

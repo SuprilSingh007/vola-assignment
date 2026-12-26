@@ -12,6 +12,20 @@ def test_defaults_work_without_any_configuration() -> None:
     assert settings.openrouter_api_key is None
     assert settings.mock_llm is False
     assert settings.output_dir == Path("output")
+    assert settings.audit_log == Path("logs/audit.jsonl")
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("REQUEST_TIMEOUT_SECONDS", "10"), ("LLM_TIMEOUT_SECONDS", "0"), ("TOKEN_BUDGET", "0")],
+)
+def test_limits_that_leave_no_room_are_refused(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValidationError):
+        Settings()
 
 
 def test_api_key_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:

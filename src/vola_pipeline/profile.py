@@ -13,6 +13,7 @@ class UserProfile(BaseModel):
     name: str
     first_transaction: date
     last_transaction: date
+    transaction_count: int
     top_categories: list[ResultRow]
     average_monthly_spending: float | None  # None for a user who never spent anything
 
@@ -25,6 +26,7 @@ def build_profile(scope: UserScope) -> UserProfile:
         name=scope.user_name,
         first_transaction=dates.start,
         last_transaction=dates.end,
+        transaction_count=len(scope.rows),
         top_categories=run_query(scope.rows, categories, today=scope.today).rows,
         average_monthly_spending=run_query(scope.rows, average, today=scope.today).overall,
     )
