@@ -1,9 +1,10 @@
 """Runtime settings, read from environment variables or a local .env file."""
 
 from pathlib import Path
+from typing import Annotated, Any
 
-from pydantic import SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -22,5 +23,20 @@ class Settings(BaseSettings):
     )
 
     openrouter_api_key: SecretStr | None = None  # SecretStr keeps the key out of reprs and logs
+    # Tried in order. Two inexpensive models from different companies, so that one company's outage
+    # doesn't stop us, and then a free one. NoDecode: a plain comma-separated list, not JSON.
+    openrouter_models: Annotated[tuple[str, ...], NoDecode, Field(min_length=1)] = (
+        "openai/gpt-6-luna",
+        "anthropic/claude-haiku-5.5",
+        "nvidia/nemotron-3.5-super-vl:free",
+    )
+    llm_timeout_seconds: float = Field(default=30, gt=0)
     mock_llm: bool = False
     output_dir: Path = Path("output")
+
+    @field_validator("openrouter_models", mode="before")
+    @classmethod
+    def _split_models(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return tuple(name.strip() for name in value.split(",") if name.strip())
+        return value

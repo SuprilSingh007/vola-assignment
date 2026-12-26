@@ -5,6 +5,7 @@ description = "Agentic analysis pipeline over per-user transaction data"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "httpx2>=2.18.2",
     "matplotlib>=3.11.2",
     "openai>=3.76.1",
     "openpyxl>=3.1.5",

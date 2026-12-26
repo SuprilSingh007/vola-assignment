@@ -12,6 +12,8 @@ uv sync
 cp .env.example .env   # then add your OpenRouter key, or set MOCK_LLM=1
 ```
 
+A question costs well under a cent. Without credit, the free model at the end of the list is used.
+
 ## Checks
 
 ```bash
@@ -82,3 +84,28 @@ already know.
 
 **Errors about users give nothing away.** An unknown `user_id` always gets the same `unknown_user`
 error, and the model gets the same refusal whether or not the other user exists.
+
+**Two cheap paid models instead of free ones** (`llm.py`). The assessment suggests free models, but
+free endpoints often refuse requests because everyone shares them: the only suitable free model that
+doesn't store prompts was rate-limited on all nine of our tries. We gave two paid models 17 test runs
+each with the real tools. Both answered every time. GPT-6 Luna comes first: it
+was faster (about 2 seconds against 4), cost a quarter as much, and made no false statements, while
+Claude Haiku 5.5 once named the wrong month as the lowest. Haiku is the backup because it comes from a
+different company. NVIDIA's free Nemotron model is the last resort.
+
+**Retries are our own small loop**, with the OpenAI library's hidden retries turned off, so every
+attempt is visible and tested. Rate limits and server errors get two more tries with growing, random
+waits; malformed replies get one. Timeouts, missing credit and rejected requests go straight to the
+next model. A bad key or no connection stops at once, because every model would fail the same way.
+
+**Replies are checked before use.** OpenRouter can report an error inside a successful response, and
+the library accepts replies with parts missing. An empty or cut-off reply counts as a failure,
+because it could end in the middle of a number.
+
+**Paid models are only used through providers that don't store prompts** (OpenRouter's zero data
+retention option). The free model can't offer that. This is acceptable for made-up assessment data, but
+we would remove the free model before using real customers' data.
+
+**Mock mode picks tools by keyword and uses the real tools** (`mock_llm.py`), so its numbers are
+real. Replaying recorded replies would be closer to a real model, but would break with every prompt
+change.

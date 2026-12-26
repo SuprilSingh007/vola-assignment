@@ -70,3 +70,27 @@ def test_settings_cannot_be_changed_after_creation() -> None:
 
     with pytest.raises(ValidationError):
         settings.mock_llm = True  # type: ignore[misc]
+
+
+def test_models_are_a_comma_separated_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENROUTER_MODELS", " company/one, company/two:free ,")
+
+    assert Settings().openrouter_models == ("company/one", "company/two:free")
+
+
+def test_the_default_models_come_from_different_companies() -> None:
+    models = Settings().openrouter_models
+
+    assert len({model.split("/")[0] for model in models}) == len(models) >= 2
+
+
+@pytest.mark.parametrize(
+    ("name", "value"), [("OPENROUTER_MODELS", ","), ("LLM_TIMEOUT_SECONDS", "0")]
+)
+def test_unusable_llm_settings_fail_loudly(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValidationError):
+        Settings()

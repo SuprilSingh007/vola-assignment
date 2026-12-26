@@ -1322,6 +1322,7 @@ name = "vola-pipeline"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "httpx2" },
     { name = "matplotlib" },
     { name = "openai" },
     { name = "openpyxl" },
@@ -1340,6 +1341,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx2", specifier = ">=2.18.2" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "openai", specifier = ">=3.76.1" },
     { name = "openpyxl", specifier = ">=3.1.5" },
