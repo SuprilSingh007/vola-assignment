@@ -68,3 +68,17 @@ the next, and every donut slice is also named with its amount.
 
 **Chart file names** hold the `user_id`, chart, options and months, never a user or merchant name.
 The same request reuses the same file.
+
+**Each request gets its own copy of one user's rows** (`scope.py`). `open_scope` is the only place
+that picks rows by user, and its `user_id` comes from the caller, never from the model. The tools
+only see that copy, so a forgotten filter has nothing to leak. This assumes that the caller has
+already checked who is signed in.
+
+**The `user_id` on the chart tools is checked, never used for lookup** (`tools.py`). The assessment
+lists it as a parameter, but a model can be talked into writing someone else's id, or make one up.
+A different id is refused and reported as `cross_user`. Without the assessment's parameter list, we
+would leave it out of the tools altogether, because the model has no reason to supply something we
+already know.
+
+**Errors about users give nothing away.** An unknown `user_id` always gets the same `unknown_user`
+error, and the model gets the same refusal whether or not the other user exists.
