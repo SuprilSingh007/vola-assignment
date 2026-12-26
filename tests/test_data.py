@@ -6,6 +6,7 @@ from typing import Any
 import pandas as pd
 import pytest
 
+from tests.helpers import WORKBOOK
 from vola_pipeline.data import (
     DataValidationError,
     date_range,
@@ -13,8 +14,6 @@ from vola_pipeline.data import (
     prepare_transactions,
 )
 from vola_pipeline.periods import DateRange, calendar_month
-
-WORKBOOK = Path(__file__).parents[1] / "assessment_transaction_data.xlsx"
 
 
 def make_raw(**overrides: Any) -> pd.DataFrame:

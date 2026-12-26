@@ -8,13 +8,13 @@ those must belong to a single user.
 it. It goes to the model, to the caller in `data_summary`, and to the hallucination check.
 """
 
-import re
 from datetime import date
-from typing import Any, Literal
+from typing import Literal
 
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, model_validator
 
+from vola_pipeline.arguments import CategoryText, PeriodText, ToolArguments
 from vola_pipeline.data import date_range
 from vola_pipeline.periods import DateRange, parse_period, resolve_period
 
@@ -37,18 +37,11 @@ Sort = Literal["largest_first", "smallest_first", "by_name"]
 EmptyReason = Literal["no_match", "wrong_metric", "before_data", "after_data", "none_in_period"]
 
 
-class Query(BaseModel):
+class Query(ToolArguments):
     """One calculation: filter, then group, then aggregate, then sort, then keep the top n."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
     metric: Metric = Field(description="Money out, money in, or net (income minus spending).")
-    period: str = Field(
-        description=(
-            "last_month, last_3_months, last_6_months, all, one month as YYYY-MM, "
-            "or a run of months as YYYY-MM/YYYY-MM."
-        )
-    )
+    period: PeriodText
     aggregate: Aggregate = Field(
         default="total",
         description=(
@@ -63,11 +56,11 @@ class Query(BaseModel):
             "Leave out for one overall number."
         ),
     )
-    parent_category: str | None = Field(
-        default=None, max_length=100, description="Only this parent category, e.g. FOOD."
+    parent_category: CategoryText | None = Field(
+        default=None, description="Only this parent category, e.g. FOOD."
     )
-    subcategory: str | None = Field(
-        default=None, max_length=100, description="Only this subcategory, e.g. COFFEE."
+    subcategory: CategoryText | None = Field(
+        default=None, description="Only this subcategory, e.g. COFFEE."
     )
     merchant: str | None = Field(
         default=None, max_length=100, description="Only merchants whose name contains this."
@@ -79,25 +72,6 @@ class Query(BaseModel):
     top_n: int | None = Field(
         default=None, ge=1, le=MAX_ROWS, description="Keep only the first n groups."
     )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _treat_blank_as_not_given(cls, data: Any) -> Any:
-        # Models often send "" or null for options they don't need.
-        if isinstance(data, dict):
-            return {key: value for key, value in data.items() if value not in (None, "")}
-        return data
-
-    @field_validator("period")
-    @classmethod
-    def _check_period(cls, value: str) -> str:
-        parse_period(value)
-        return value
-
-    @field_validator("parent_category", "subcategory")
-    @classmethod
-    def _normalize_category(cls, value: str) -> str:
-        return re.sub(r"\s+", "_", value.strip()).upper()
 
     @model_validator(mode="after")
     def _check_combination(self) -> "Query":

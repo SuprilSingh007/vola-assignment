@@ -53,3 +53,18 @@ such category, income rather than spending) and name the nearest month that has 
 
 **Merchant names match loosely**, so "trader joes" finds "Trader Joe's" and "amazon" also finds
 "Amazon Refund". The result lists the merchants it matched, so a match that is too wide is visible.
+
+**Charts use the same engine as the text** (`charts.py`), so a picture can't disagree with the
+words next to it. `drawing.py` only draws finished numbers. It uses matplotlib's `Figure` directly,
+because `pyplot` keeps shared global state that leaks memory and isn't safe across threads.
+
+**The 3-month average never starts early.** It looks at months before the chart when the user has
+them, and leaves a gap when there are fewer than three months of history.
+
+**No data means no chart**, just the explanation and a suggested period. A blank chart looks broken.
+
+**Chart colors are checked for color blindness**, categories keep their color from one period to
+the next, and every donut slice is also named with its amount.
+
+**Chart file names** hold the `user_id`, chart, options and months, never a user or merchant name.
+The same request reuses the same file.

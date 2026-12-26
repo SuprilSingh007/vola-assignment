@@ -1,36 +1,14 @@
 import json
 from datetime import date
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import pytest
 from pydantic import ValidationError
 
-from vola_pipeline.data import load_transactions, prepare_transactions
+from tests.helpers import JOSE, MARCUS, SARAH, TODAY, WORKBOOK, make_rows
+from vola_pipeline.data import load_transactions
 from vola_pipeline.operations import MAX_ROWS, Query, QueryResult, run_query
-
-WORKBOOK = Path(__file__).parents[1] / "assessment_transaction_data.xlsx"
-TODAY = date(2025, 12, 31)
-JOSE, SARAH, MARCUS = "usr_a1b2c3d4", "usr_e5f6g7h8", "usr_i9j0k1l2"
-
-
-def make_rows(*rows: tuple[str, int, str, str]) -> pd.DataFrame:
-    """One user's prepared transactions from (date, amount, category, merchant)."""
-    days, amounts, categories, merchants = zip(*rows, strict=True)
-    return prepare_transactions(
-        pd.DataFrame(
-            {
-                "user_id": "usr_1",
-                "user_name": "Ada Test",
-                "transaction_date": pd.to_datetime(list(days)),
-                "transaction_amount": amounts,
-                "transaction_category_detail": categories,
-                "merchant_name": merchants,
-            }
-        )
-    )
-
 
 # Nothing happens in November, and the last transaction is before TODAY.
 ROWS = make_rows(
