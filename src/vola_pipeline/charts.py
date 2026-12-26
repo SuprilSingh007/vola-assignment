@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from vola_pipeline import drawing
 from vola_pipeline.arguments import CategoryText, PeriodText, ToolArguments
 from vola_pipeline.operations import EmptyResult, Query, QueryResult, run_query
-from vola_pipeline.periods import DateRange, last_n_months
+from vola_pipeline.periods import DateRange, last_n_months, month_span
 
 MAX_MONTHS = 36
 # What each chart compares: horizontal or slices first, then the measure.
@@ -96,7 +96,7 @@ def plot_monthly_spending_trend(
         "Monthly spending"
         if category is None
         else f"Monthly {_readable(category).lower()} spending",
-        _period_label(spending.covered),
+        month_span(spending.covered),
         [_month_label(month) for month in months],
         [row.value for row in spending.rows],
         [averages.get(month) for month in months],
@@ -134,7 +134,7 @@ def plot_category_breakdown(
         slices.append(("Other", other, drawing.OTHER))
         derived["Other"] = other
     figure = drawing.donut_figure(
-        "Spending by category", _period_label(spending.covered), slices, spending.overall
+        "Spending by category", month_span(spending.covered), slices, spending.overall
     )
     option = _unless_default(arguments, "top_n", f"top{arguments.top_n}")
     return ChartResult(
@@ -163,7 +163,7 @@ def plot_income_vs_expense(
     months = [row.group for row in net.rows]
     figure = drawing.income_expense_figure(
         "Income vs. expenses",
-        _period_label(net.covered),
+        month_span(net.covered),
         [_month_label(month) for month in months],
         _values(income, months),
         _values(spending, months),
@@ -221,7 +221,7 @@ def plot_top_subcategories(
     scope = f"  ·  top {shown} of {total}" if total > shown else ""
     figure = drawing.ranked_bars_figure(
         f"{_readable(category)} spending by {kind}",
-        f"{_period_label(covered)}  ·  {drawing.money(overall)} in total{scope}",
+        f"{month_span(covered)}  ·  {drawing.money(overall)} in total{scope}",
         bars,
     )
     option = _unless_default(arguments, "top_n", f"top{arguments.top_n}")
@@ -274,15 +274,6 @@ def _readable(code: str) -> str:
 
 def _month_label(month: str) -> str:
     return f"{date.fromisoformat(month + '-01'):%b %Y}"
-
-
-def _period_label(period: DateRange) -> str:
-    start, end = period.start, period.end
-    if (start.year, start.month) == (end.year, end.month):
-        return f"{end:%B %Y}"
-    if start.year == end.year:
-        return f"{start:%B} to {end:%B %Y}"
-    return f"{start:%B %Y} to {end:%B %Y}"
 
 
 def _unless_default(arguments: ToolArguments, field: str, text: str) -> str | None:

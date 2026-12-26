@@ -61,6 +61,16 @@ def last_n_months(months: int, today: date) -> DateRange:
     return DateRange(date(first // 12, first % 12 + 1, 1), today)
 
 
+def month_span(period: DateRange) -> str:
+    """A period of whole months in words, such as "October to December 2025"."""
+    start, end = period.start, period.end
+    if (start.year, start.month) == (end.year, end.month):
+        return f"{end:%B %Y}"
+    if start.year == end.year:
+        return f"{start:%B} to {end:%B %Y}"
+    return f"{start:%B %Y} to {end:%B %Y}"
+
+
 def parse_period(text: str) -> Period | DateRange:
     """Read a period name, "YYYY-MM" or "YYYY-MM/YYYY-MM". Raises ValueError for anything else."""
     if text in list(Period):

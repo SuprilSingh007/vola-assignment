@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from tests.helpers import JOSE, MARCUS, SARAH, TODAY, WORKBOOK, make_rows
 from vola_pipeline.data import load_transactions
-from vola_pipeline.operations import MAX_ROWS, Query, QueryResult, run_query
+from vola_pipeline.operations import MAX_ROWS, Extreme, Query, QueryResult, run_query
 
 # Nothing happens in November, and the last transaction is before TODAY.
 ROWS = make_rows(
@@ -339,3 +339,70 @@ def test_query_6_travel_in_march(real: pd.DataFrame, user_id: str, suggestion: s
     assert result.empty is not None
     assert result.empty.reason == "before_data"
     assert result.empty.suggested_period == suggestion
+
+
+# --- Figures that models would otherwise work out themselves ---
+
+
+def test_months_come_with_the_highest_the_lowest_the_change_and_the_average() -> None:
+    result = run(group_by="month")
+
+    assert pairs(result) == [("2025-09", 150), ("2025-10", 350), ("2025-11", 0), ("2025-12", 60)]
+    assert [row.change_from_previous_month for row in result.rows] == [None, 200, -350, 60]
+    assert result.highest == Extreme(groups=["2025-10"], value=350)
+    assert result.lowest == Extreme(groups=["2025-11"], value=0)
+    assert result.monthly_average == 140.0
+
+
+def test_they_cover_every_month_whatever_the_order_and_top_n() -> None:
+    result = run(group_by="month", sort="largest_first", top_n=2)
+
+    assert pairs(result) == [("2025-10", 350), ("2025-09", 150)]
+    assert [row.change_from_previous_month for row in result.rows] == [200, None]
+    assert result.lowest == Extreme(groups=["2025-11"], value=0)
+
+
+def test_equal_months_are_all_named() -> None:
+    rows = make_rows(
+        ("2025-10-05", 5, "COFFEE_FOOD", "Cafe"),
+        ("2025-11-05", 9, "COFFEE_FOOD", "Cafe"),
+        ("2025-12-05", 5, "COFFEE_FOOD", "Cafe"),
+    )
+
+    assert run(rows, group_by="month").lowest == Extreme(groups=["2025-10", "2025-12"], value=5)
+
+
+def test_nothing_stands_out_when_all_months_are_equal() -> None:
+    rows = make_rows(
+        ("2025-11-05", 5, "COFFEE_FOOD", "Cafe"), ("2025-12-05", 5, "COFFEE_FOOD", "Cafe")
+    )
+    result = run(rows, group_by="month")
+
+    assert (result.highest, result.lowest) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "query", [{}, {"group_by": "parent_category"}, {"group_by": "month", "aggregate": "count"}]
+)
+def test_other_results_have_no_monthly_figures(query: dict[str, Any]) -> None:
+    result = run(**query)
+
+    assert result.monthly_average is None
+    if result.query.group_by != "month":
+        assert (result.highest, result.lowest) == (None, None)
+    assert all(row.change_from_previous_month is None for row in result.rows)
+
+
+@pytest.mark.parametrize(
+    ("query", "percent"),
+    [
+        ({}, 53.8),  # 560 of 1040
+        ({"parent_category": "FOOD"}, 19.2),  # 200 of all income, not of the income from food
+        ({"metric": "net"}, 46.2),
+        ({"period": "2025-12"}, None),  # no income in December
+        ({"metric": "income"}, None),
+        ({"aggregate": "average"}, None),
+    ],
+)
+def test_share_of_income(query: dict[str, Any], percent: float | None) -> None:
+    assert run(**query).percent_of_income == percent

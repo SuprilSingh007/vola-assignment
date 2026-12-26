@@ -8,14 +8,13 @@ import pytest
 from tests.helpers import JOSE, SARAH, WORKBOOK
 from vola_pipeline.config import Settings
 from vola_pipeline.data import load_transactions
+from vola_pipeline.decisions import MODELS, DecisionModel, JudgeUnavailableError
 from vola_pipeline.input_guard import (
     BLOCK_AT,
     MAX_PROMPT_CHARACTERS,
-    MODELS,
     REFUSALS,
     DecisionModelJudge,
     Judgement,
-    JudgeUnavailableError,
     MockInputJudge,
     Topic,
     check_input,
@@ -162,7 +161,7 @@ def ask(jose: UserScope, *steps: Step) -> tuple[Judgement, list[httpx2.Request]]
         return step
 
     settings = Settings(openrouter_api_key=KEY)
-    judge = DecisionModelJudge(settings, transport=httpx2.MockTransport(respond))
+    judge = DecisionModelJudge(DecisionModel(settings, transport=httpx2.MockTransport(respond)))
     return judge.judge("PRIVATE question", jose), requests
 
 
@@ -189,7 +188,7 @@ def test_the_previous_question_is_sent_only_when_there_is_one(jose: UserScope) -
         return answers()
 
     judge = DecisionModelJudge(
-        Settings(openrouter_api_key=KEY), transport=httpx2.MockTransport(respond)
+        DecisionModel(Settings(openrouter_api_key=KEY), transport=httpx2.MockTransport(respond))
     )
     check_input("And October?", jose, judge, previous="What did I spend in November?")
     check_input("And October?", jose, judge)

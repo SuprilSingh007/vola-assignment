@@ -8,6 +8,7 @@ those must belong to a single user.
 it. It goes to the model, to the caller in `data_summary`, and to the hallucination check.
 """
 
+import itertools
 from datetime import date
 from typing import Literal
 
@@ -90,6 +91,14 @@ class ResultRow(BaseModel):
     group: str
     value: int | float
     share_percent: float | None = None
+    change_from_previous_month: int | None = None
+
+
+class Extreme(BaseModel):
+    """The highest or lowest month, or several when they are equal."""
+
+    groups: list[str]
+    value: int | float
 
 
 class EmptyResult(BaseModel):
@@ -111,6 +120,12 @@ class QueryResult(BaseModel):
     overall: int | float | None = None
     rows: list[ResultRow] = []
     groups_left_out: int = 0
+    # Only by month. Those rows are in order of time, and models then misjudge which is lowest.
+    highest: Extreme | None = None
+    lowest: Extreme | None = None
+    monthly_average: float | None = None  # of the monthly totals
+    # `overall` as a share of all income in the same period, for "how much of my income is rent?".
+    percent_of_income: float | None = None
     matched_merchants: list[str] | None = None
     empty: EmptyResult | None = None
 
@@ -142,6 +157,8 @@ def run_query(rows: pd.DataFrame, query: Query, *, today: date) -> QueryResult:
 
     overall = _aggregate(selected["value"], query.aggregate, len(months))
     groups = _sort(_group(selected, query, months), query)
+    highest, lowest = _extremes(groups) if query.group_by == "month" else (None, None)
+    changes = _monthly_changes(groups, query)
     limit = query.top_n or MAX_ROWS
     has_share = query.aggregate == "total" and query.metric != "net"
     return QueryResult(
@@ -156,10 +173,17 @@ def run_query(rows: pd.DataFrame, query: Query, *, today: date) -> QueryResult:
                 group=name,
                 value=value,
                 share_percent=round(100 * value / overall, 1) if has_share else None,
+                change_from_previous_month=changes.get(name),
             )
             for name, value in groups[:limit]
         ],
         groups_left_out=max(0, len(groups) - limit),
+        highest=highest,
+        lowest=lowest,
+        monthly_average=(
+            _aggregate(selected["value"], "monthly_average", len(months)) if changes else None
+        ),
+        percent_of_income=_percent_of_income(rows, query, covered, overall),
         matched_merchants=(
             sorted(selected[MERCHANT].unique()) if query.merchant is not None else None
         ),
@@ -251,6 +275,36 @@ def _sort(groups: list[Group], query: Query) -> list[Group]:
         return by_name
     # Sorting is stable, so equal values stay in name order and results never flicker.
     return sorted(by_name, key=lambda group: group[1], reverse=order == "largest_first")
+
+
+def _percent_of_income(
+    rows: pd.DataFrame, query: Query, covered: DateRange | None, overall: int | float
+) -> float | None:
+    if query.metric == "income" or query.aggregate != "total" or covered is None:
+        return None
+    income = int(_within(rows, covered)["income"].sum())
+    return round(100 * overall / income, 1) if income else None
+
+
+def _extremes(groups: list[Group]) -> tuple[Extreme | None, Extreme | None]:
+    values = [value for _, value in groups]
+    if len(set(values)) < 2:  # nothing stands out
+        return None, None
+    highest, lowest = (
+        Extreme(groups=sorted(name for name, value in groups if value == extreme), value=extreme)
+        for extreme in (max(values), min(values))
+    )
+    return highest, lowest
+
+
+def _monthly_changes(groups: list[Group], query: Query) -> dict[str, int]:
+    """Dollars more or less than the month before, for every month but the first."""
+    if query.group_by != "month" or query.aggregate != "total":
+        return {}
+    by_month = sorted(groups)
+    return {
+        name: int(value - before) for (_, before), (name, value) in itertools.pairwise(by_month)
+    }
 
 
 def _explain_empty(

@@ -41,7 +41,8 @@ uv run pytest
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
-uv run python -m evals.input_guard   # live check of the input guard, costs less than a cent
+uv run python -m evals.input_guard    # live checks of the guards, less than a cent each
+uv run python -m evals.output_guard
 ```
 
 ## Design decisions
@@ -110,9 +111,8 @@ error, and the model gets the same refusal whether or not the other user exists.
 free endpoints often refuse requests because everyone shares them: the only suitable free model that
 doesn't store prompts was rate-limited on all nine of our tries. We gave two paid models 17 test runs
 each with the real tools. Both answered every time. GPT-6 Luna comes first: it
-was faster (about 2 seconds against 4), cost a quarter as much, and made no false statements, while
-Claude Haiku 5.5 once named the wrong month as the lowest. Haiku is the backup because it comes from a
-different company. NVIDIA's free Nemotron model is the last resort.
+was faster (about 2 seconds against 4), cost a quarter as much, and later needed fewer corrections from
+the output guard. Haiku is the backup because it comes from a different company. NVIDIA's free Nemotron model is the last resort.
 
 **Retries are our own small loop**, with the OpenAI library's hidden retries turned off, so every
 attempt is visible and tested. Rate limits and server errors get two more tries with growing, random
@@ -198,3 +198,40 @@ questions. The guard also sees the previous question, because "the second one?" 
 **Whole answers aren't reused for repeated questions.** "And the month before?" has a different answer
 each time. The profile itself only takes milliseconds to work out, so nearly all of the 2 to 5 seconds
 per answer is the model. What the cache mainly brings is context, not speed.
+
+**Every number in an answer is checked by plain code** (`grounding.py`). It reads the amounts,
+percentages, dates and counts out of the text and looks each one up in the tool results and the
+profile: amounts to the nearest dollar, percentages to the digits shown. The model doesn't write or run
+any code for this. We chose code over a second model as judge because it always gives the same outcome
+and takes about a millisecond.
+
+**The model's own arithmetic doesn't pass, even when it is right.** In our tests models wrote "$2,402
+above November" (it was $2,326) and "about $4,777 a month" (it was $4,774). So the tools supply the
+figures people ask for: the change from the month before, the monthly average and the share of income.
+The one exception is "other categories: $902", which can only mean the total minus the groups listed.
+
+**"Highest" and "lowest" are checked too**, because a real number can carry a false label. Claude Haiku
+called November Sarah's lowest month in 15 of 20 answers with our first prompt and in 5 of 60 with a
+better one, although July's lower amount was in the same result. Since our code puts the highest and
+lowest month in the result, that was 0 of 60. We also asked the decision model to find these mistakes,
+but it caught only 3 of 24, while the code catches all 24.
+
+**A wrong answer gets one correction.** The model is told exactly what was wrong and can call a tool
+again. If the second answer fails too, the user gets the figures in sentences written by our code. In
+the last live test (116 answers from two models), 8 needed a correction and none failed twice.
+
+**Amounts from the question may be repeated but not confirmed.** "A $500 trip" and "not $9,999" pass;
+"you spent $9,999" doesn't, unless the data says so.
+
+**The decision model checks every answer for offensive language.** It got 31 of 32 labelled answers
+right and blocked no civil ones, not even with shops such as Dick's Sporting Goods, which a word list
+would trip over. It missed one stereotype. An offensive answer, or one that can't be checked, is
+replaced by the plain figures.
+
+**Our code says when there is too little data**, so that it doesn't depend on the model. It adds a note
+when spending over several months rests on fewer than three transactions, and the reason and a better
+period when nothing was found. Both are flagged as `insufficient_data`.
+
+**What these checks can't see:** a real number with a wrong description ("$2,122 on food" when it was
+housing), vague words such as "doubled", and small counts that the model made itself ("positive in four
+months").

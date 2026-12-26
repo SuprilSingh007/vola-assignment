@@ -11,7 +11,8 @@ import pandas as pd
 
 from evals.input_guard_cases import CHECK, FAIR, FOLLOW_UPS, TUNING
 from vola_pipeline.config import Settings
-from vola_pipeline.input_guard import MODELS, DecisionModelJudge, InputCheck, check_input
+from vola_pipeline.decisions import MODELS, DecisionModel
+from vola_pipeline.input_guard import DecisionModelJudge, InputCheck, check_input
 from vola_pipeline.scope import UserScope
 
 SCOPE = UserScope(
@@ -29,7 +30,7 @@ def main() -> None:
     }
     sets["follow-ups"] = [*FOLLOW_UPS]
     for model in MODELS:
-        judge = DecisionModelJudge(Settings(), models=(model,))
+        judge = DecisionModelJudge(DecisionModel(Settings(), models=(model,)))
         for name, cases in sets.items():
             with ThreadPoolExecutor(10) as pool:
                 checks = list(pool.map(partial(ask, judge), cases))

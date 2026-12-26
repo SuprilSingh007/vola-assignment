@@ -3,7 +3,8 @@
     1. Find the user, copy their rows (`UserScope`) and get their profile (`UserCache`).
     2. Check the question (`input_guard`).
     3. Let the model call tools and write an answer.
-    4. Put the text, the numbers and the charts together, and remember the question.
+    4. Check the answer (`grounding`, `output_guard`). It gets one chance to correct itself.
+    5. Put the text, the numbers and the charts together, and remember the question.
 
 `run` always returns a result. When something fails, the user gets a plainer answer, never an
 exception.
@@ -22,7 +23,9 @@ from vola_pipeline.cache import Exchange, UserCache, VizState, data_version
 from vola_pipeline.charts import AXES, ChartResult
 from vola_pipeline.config import Settings
 from vola_pipeline.data import prepare_transactions
+from vola_pipeline.decisions import JudgeUnavailableError
 from vola_pipeline.errors import ErrorDetail
+from vola_pipeline.grounding import Problem, find_problems
 from vola_pipeline.input_guard import (
     MAX_PROMPT_CHARACTERS,
     InputJudge,
@@ -31,6 +34,13 @@ from vola_pipeline.input_guard import (
 )
 from vola_pipeline.llm import create_llm
 from vola_pipeline.messages import LLM, LLMUnavailableError, Message, ToolCall
+from vola_pipeline.output_guard import (
+    OFFENSIVE_AT,
+    OutputJudge,
+    check_data,
+    correction,
+    create_output_judge,
+)
 from vola_pipeline.plain_answer import describe, key_figures
 from vola_pipeline.profile import UserProfile, build_profile
 from vola_pipeline.prompt import build_messages
@@ -82,7 +92,11 @@ class _Work:
 
 
 class _NoAnswerError(Exception):
-    """The model replied, but not with anything we can use."""
+    """The model replied, but not with anything we can use. `flag` says what was wrong."""
+
+    def __init__(self, flag: str = "llm_failed") -> None:
+        self.flag = flag
+        super().__init__(flag)
 
 
 class TransactionRAGPipeline:
@@ -93,6 +107,7 @@ class TransactionRAGPipeline:
         settings: Settings | None = None,
         llm: LLM | None = None,
         input_judge: InputJudge | None = None,
+        output_judge: OutputJudge | None = None,
         cache: UserCache | None = None,
     ) -> None:
         """Raises `DataValidationError` if `df` isn't what we expect. `df` is not changed."""
@@ -100,6 +115,7 @@ class TransactionRAGPipeline:
         self._transactions = prepare_transactions(df)
         self._llm = llm or create_llm(self._settings)
         self._input_judge = input_judge or create_input_judge(self._settings)
+        self._output_judge = output_judge or create_output_judge(self._settings)
         self._tools = tool_definitions()
         self._data_version = data_version(self._transactions)
         self.cache = cache or UserCache()
@@ -156,14 +172,19 @@ class TransactionRAGPipeline:
                 self.cache.remember(
                     user_id, _exchange(check.prompt, work, answer), _last_chart(work.outcomes)
                 )
-            except (LLMUnavailableError, _NoAnswerError) as error:
-                work.flag(
-                    "llm_unavailable" if isinstance(error, LLMUnavailableError) else "llm_failed"
-                )
+            except LLMUnavailableError:
+                work.flag("llm_unavailable")
+                answer = _answer_without_model(scope, work)
+            except _NoAnswerError as error:
+                work.flag(error.flag)
                 answer = _answer_without_model(scope, work)
         else:
             answer = _answer_without_model(scope, work)
 
+        data = check_data(answer, work.outcomes)
+        if not data.enough:
+            work.flag("insufficient_data")
+            answer = "\n\n".join([answer, *data.notes])
         if "prompt_shortened" in work.flags:
             answer = f"{SHORTENED}\n\n{answer}"
         return PipelineResult(
@@ -183,7 +204,7 @@ class TransactionRAGPipeline:
         question: str,
         work: _Work,
     ) -> str:
-        """Let the model call tools until it answers."""
+        """Get an answer that passes the checks, or raise."""
         messages = build_messages(
             question,
             user_id=scope.user_id,
@@ -192,6 +213,33 @@ class TransactionRAGPipeline:
             history=history,
             last_chart=self.cache.viz_state(scope.user_id),
         )
+
+        def problems_in(answer: str) -> list[Problem]:
+            return find_problems(
+                answer, work.outcomes, profile=profile, today=scope.today, question=question
+            )
+
+        answer = self._converse(scope, messages, work)
+        if problems := problems_in(answer):
+            messages += [
+                {"role": "assistant", "content": answer},
+                {"role": "user", "content": correction(problems)},
+            ]
+            answer = self._converse(scope, messages, work)
+            if problems_in(answer):
+                raise _NoAnswerError("ungrounded_answer_blocked")
+            work.flag("ungrounded_answer_corrected")
+
+        try:
+            offensiveness = self._output_judge.offensiveness(answer)
+        except JudgeUnavailableError:
+            raise _NoAnswerError("output_guard_unavailable") from None
+        if offensiveness >= OFFENSIVE_AT:
+            raise _NoAnswerError("offensive_answer_blocked")
+        return answer
+
+    def _converse(self, scope: UserScope, messages: list[Message], work: _Work) -> str:
+        """Let the model call tools until it answers. Adds the tool calls to `messages`."""
         failed_rounds = 0
         for _ in range(MAX_TOOL_ROUNDS):
             reply = self._llm.complete(messages, self._tools)
