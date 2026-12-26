@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import pandas as pd
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from vola_pipeline.arguments import ToolArguments
 from vola_pipeline.charts import (
@@ -41,6 +41,8 @@ class ToolOutcome(BaseModel):
     """What one tool call produced: a result or an error, never both."""
 
     tool: str | None  # None when the model named a tool that doesn't exist
+    # The checked arguments with their defaults. For our own use, so not part of the output.
+    arguments: dict[str, Any] = Field(default={}, exclude=True)
     result: QueryResult | ChartResult | None = None
     error: ErrorDetail | None = None
 
@@ -160,7 +162,11 @@ def run_tool(scope: UserScope, name: str, arguments: str, *, output_dir: Path) -
         checked = tool.arguments.model_validate(given)
     except ValidationError as error:
         return failed("invalid_arguments", _explain(error))
-    return ToolOutcome(tool=name, result=tool.run(scope, checked, output_dir))
+    return ToolOutcome(
+        tool=name,
+        arguments=checked.model_dump(exclude_none=True),
+        result=tool.run(scope, checked, output_dir),
+    )
 
 
 def _explain(error: ValidationError) -> str:

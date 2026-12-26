@@ -40,13 +40,13 @@ class FakeJudge:
         self.judgement: Judgement = {topic: found.get(topic.value, 0.0) for topic in Topic}
         self.asked: list[str] = []
 
-    def judge(self, prompt: str, scope: UserScope) -> Judgement:
+    def judge(self, prompt: str, scope: UserScope, *, previous: str | None = None) -> Judgement:
         self.asked.append(prompt)
         return self.judgement
 
 
 class BrokenJudge:
-    def judge(self, prompt: str, scope: UserScope) -> Judgement:
+    def judge(self, prompt: str, scope: UserScope, *, previous: str | None = None) -> Judgement:
         raise JudgeUnavailableError
 
 
@@ -179,6 +179,24 @@ def test_all_topics_are_asked_in_one_request(jose: UserScope) -> None:
     assert body["state"]["message"] == "PRIVATE question"
     assert body["state"]["signed_in_user"] == {"id": JOSE, "name": "Jose BazBaz"}
     assert list(body["questions"]) == list(Topic)
+
+
+def test_the_previous_question_is_sent_only_when_there_is_one(jose: UserScope) -> None:
+    requests: list[httpx2.Request] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return answers()
+
+    judge = DecisionModelJudge(
+        Settings(openrouter_api_key=KEY), transport=httpx2.MockTransport(respond)
+    )
+    check_input("And October?", jose, judge, previous="What did I spend in November?")
+    check_input("And October?", jose, judge)
+    first, second = (json.loads(request.content)["state"] for request in requests)
+
+    assert first["previous_message"] == "What did I spend in November?"
+    assert "previous_message" not in second
 
 
 def test_no_transactions_are_sent(jose: UserScope) -> None:

@@ -1,14 +1,15 @@
 """From a question to an answer.
 
-    1. Find the user and copy their rows (`UserScope`).
+    1. Find the user, copy their rows (`UserScope`) and get their profile (`UserCache`).
     2. Check the question (`input_guard`).
     3. Let the model call tools and write an answer.
-    4. Put the text, the numbers and the charts together.
+    4. Put the text, the numbers and the charts together, and remember the question.
 
 `run` always returns a result. When something fails, the user gets a plainer answer, never an
 exception.
 """
 
+import json
 import logging
 import time
 from dataclasses import dataclass, field
@@ -17,7 +18,8 @@ from typing import Any
 import pandas as pd
 from pydantic import BaseModel
 
-from vola_pipeline.charts import ChartResult
+from vola_pipeline.cache import Exchange, UserCache, VizState, data_version
+from vola_pipeline.charts import AXES, ChartResult
 from vola_pipeline.config import Settings
 from vola_pipeline.data import prepare_transactions
 from vola_pipeline.errors import ErrorDetail
@@ -30,7 +32,7 @@ from vola_pipeline.input_guard import (
 from vola_pipeline.llm import create_llm
 from vola_pipeline.messages import LLM, LLMUnavailableError, Message, ToolCall
 from vola_pipeline.plain_answer import describe, key_figures
-from vola_pipeline.profile import build_profile
+from vola_pipeline.profile import UserProfile, build_profile
 from vola_pipeline.prompt import build_messages
 from vola_pipeline.scope import UnknownUserError, UserScope, open_scope
 from vola_pipeline.tools import ToolOutcome, run_tool, tool_definitions
@@ -91,6 +93,7 @@ class TransactionRAGPipeline:
         settings: Settings | None = None,
         llm: LLM | None = None,
         input_judge: InputJudge | None = None,
+        cache: UserCache | None = None,
     ) -> None:
         """Raises `DataValidationError` if `df` isn't what we expect. `df` is not changed."""
         self._settings = settings or Settings()
@@ -98,6 +101,8 @@ class TransactionRAGPipeline:
         self._llm = llm or create_llm(self._settings)
         self._input_judge = input_judge or create_input_judge(self._settings)
         self._tools = tool_definitions()
+        self._data_version = data_version(self._transactions)
+        self.cache = cache or UserCache()
 
     def run(self, user_id: str, prompt: str) -> dict[str, Any]:
         """Answer `prompt` for the signed-in user `user_id`.
@@ -129,16 +134,28 @@ class TransactionRAGPipeline:
 
     def _run(self, user_id: str, prompt: str) -> PipelineResult:
         scope = open_scope(self._transactions, user_id)
-        check = check_input(prompt, scope, self._input_judge)
+        profile, cache_hit = self.cache.profile(
+            user_id, self._data_version, lambda: build_profile(scope)
+        )
+        history = self.cache.history(user_id)
+        previous = history[-1].prompt if history else None
+        check = check_input(prompt, scope, self._input_judge, previous=previous)
         work = _Work(flags=[str(flag) for flag in check.flags])
         if check.refusal is not None:
             return PipelineResult(
-                user_name=scope.user_name, response=check.refusal, guardrail_flags=work.flags
+                user_name=scope.user_name,
+                response=check.refusal,
+                cache_hit=cache_hit,
+                guardrail_flags=work.flags,
             )
 
         if check.verdict == "passed":
             try:
-                answer = self._ask_model(scope, check.prompt, work)
+                answer = self._ask_model(scope, profile, history, check.prompt, work)
+                # Only real answers. Refused questions must not become examples for later ones.
+                self.cache.remember(
+                    user_id, _exchange(check.prompt, work, answer), _last_chart(work.outcomes)
+                )
             except (LLMUnavailableError, _NoAnswerError) as error:
                 work.flag(
                     "llm_unavailable" if isinstance(error, LLMUnavailableError) else "llm_failed"
@@ -154,13 +171,26 @@ class TransactionRAGPipeline:
             response=answer,
             data_summary=_summarize(scope, work.outcomes),
             visualizations=_chart_paths(work.outcomes),
+            cache_hit=cache_hit,
             guardrail_flags=work.flags,
         )
 
-    def _ask_model(self, scope: UserScope, question: str, work: _Work) -> str:
+    def _ask_model(
+        self,
+        scope: UserScope,
+        profile: UserProfile,
+        history: list[Exchange],
+        question: str,
+        work: _Work,
+    ) -> str:
         """Let the model call tools until it answers."""
         messages = build_messages(
-            question, user_id=scope.user_id, profile=build_profile(scope), today=scope.today
+            question,
+            user_id=scope.user_id,
+            profile=profile,
+            today=scope.today,
+            history=history,
+            last_chart=self.cache.viz_state(scope.user_id),
         )
         failed_rounds = 0
         for _ in range(MAX_TOOL_ROUNDS):
@@ -225,6 +255,23 @@ def _summarize(scope: UserScope, outcomes: list[ToolOutcome]) -> dict[str, Any]:
         if outcome.result is not None
     ]
     return {"today": scope.today.isoformat(), "results": results} if results else {}
+
+
+def _exchange(question: str, work: _Work, answer: str) -> Exchange:
+    operations = [
+        f"{outcome.tool} {json.dumps(outcome.arguments)}"
+        for outcome in work.outcomes
+        if outcome.result is not None
+    ]
+    return Exchange(prompt=question, operations=operations, result_summary=answer)
+
+
+def _last_chart(outcomes: list[ToolOutcome]) -> VizState | None:
+    for outcome in reversed(outcomes):
+        if isinstance(outcome.result, ChartResult) and outcome.result.path:
+            chart = outcome.result.chart
+            return VizState(chart=chart, axes=AXES[chart], filters=outcome.arguments)
+    return None
 
 
 def _chart_paths(outcomes: list[ToolOutcome]) -> list[str]:

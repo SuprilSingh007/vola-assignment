@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from vola_pipeline.cache import Exchange, VizState
 from vola_pipeline.messages import Message
 from vola_pipeline.profile import UserProfile
 
@@ -47,12 +48,46 @@ TRAVEL.
 - merchant_name: who was paid, or who paid."""
 
 
+HISTORY = """\
+Our conversation so far, oldest first. Use it to understand what I mean, and to see which tools \
+answered similar questions. Get every number from the tools again, also ones that appear here. If \
+I ask you to shorten, repeat or explain an answer, write that answer again in the way I ask."""
+
+
 def build_messages(
-    question: str, *, user_id: str, profile: UserProfile, today: date
+    question: str,
+    *,
+    user_id: str,
+    profile: UserProfile,
+    today: date,
+    history: list[Exchange],
+    last_chart: VizState | None,
 ) -> list[Message]:
     """The start of the conversation. The user's name is left out, because no answer needs it."""
     system = f"{INSTRUCTIONS}\n\n{DATA}\n\n{_about_the_user(user_id, profile, today)}"
-    return [{"role": "system", "content": system}, {"role": "user", "content": question}]
+    messages: list[Message] = [{"role": "system", "content": system}]
+    if history:
+        # A user message, not a system one: it holds the user's words, which aren't instructions
+        # from us.
+        messages.append({"role": "user", "content": _conversation(history, last_chart)})
+    return [*messages, {"role": "user", "content": question}]
+
+
+def _conversation(history: list[Exchange], last_chart: VizState | None) -> str:
+    parts = [HISTORY]
+    parts += [
+        f"I asked: {each.prompt}\n"
+        f"You used: {'; '.join(each.operations) or 'no tools'}\n"
+        f"You answered: {each.result_summary}"
+        for each in history
+    ]
+    if last_chart is not None:
+        filters = ", ".join(f"{name}={value}" for name, value in last_chart.filters.items())
+        parts.append(
+            f"The last chart I saw: {last_chart.chart} ({' by '.join(reversed(last_chart.axes))}) "
+            f"with {filters}. If I ask to change it, keep the settings I don't mention."
+        )
+    return "\n\n".join(parts)
 
 
 def _about_the_user(user_id: str, profile: UserProfile, today: date) -> str:

@@ -31,6 +31,7 @@ Or from the command line:
 
 ```bash
 uv run python -m vola_pipeline usr_a1b2c3d4 "What did I spend the most on last month?"
+uv run python -m vola_pipeline usr_a1b2c3d4   # a conversation, with follow-up questions
 ```
 
 ## Checks
@@ -173,3 +174,27 @@ stop the rest of the answer. If a model gets every tool call wrong twice in a ro
 
 **Tool descriptions decide which chart appears.** With vaguer ones, the model showed the wrong chart
 for two of six food questions. After the change, 56 of 56 live answers had the right charts.
+
+**Three things are remembered per user** (`cache.py`), under the keys the assessment gives:
+
+| Key | Kept for | Notes |
+|---|---|---|
+| `user:{id}:profile` | 1 hour | Made again at once if any transaction changes |
+| `user:{id}:query_history` | 24 hours after the last question | The last 15 answered questions |
+| `user:{id}:viz_state` | 24 hours after the last question | The last chart with its settings |
+
+They live in memory and are lost on restart. The values are JSON text behind a small get, set and
+delete interface, so moving to Redis means writing one class. `pipeline.cache.forget(user_id)` removes
+everything about a user.
+
+**Follow-ups work because the model gets the earlier questions, tools and answers**, each shortened.
+The full tool results are dropped after each answer, so the context stops growing after 15 questions.
+The model is told to get numbers from the tools again, so an old answer is never the source of a new
+one. After 15 questions the oldest is forgotten; a running summary would be the next step.
+
+**Refused and failed questions aren't remembered**, so an attack can't become an example for later
+questions. The guard also sees the previous question, because "the second one?" means nothing alone.
+
+**Whole answers aren't reused for repeated questions.** "And the month before?" has a different answer
+each time. The profile itself only takes milliseconds to work out, so nearly all of the 2 to 5 seconds
+per answer is the model. What the cache mainly brings is context, not speed.

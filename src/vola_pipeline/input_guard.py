@@ -100,8 +100,11 @@ class JudgeUnavailableError(Exception):
 
 
 class InputJudge(Protocol):
-    def judge(self, prompt: str, scope: UserScope) -> Judgement:
-        """The probability of each topic, or `JudgeUnavailableError`."""
+    def judge(self, prompt: str, scope: UserScope, *, previous: str | None = None) -> Judgement:
+        """The probability of each topic, or `JudgeUnavailableError`.
+
+        `previous` is the user's last question. A follow-up can make no sense without it.
+        """
         ...
 
 
@@ -109,7 +112,9 @@ def create_input_judge(settings: Settings) -> InputJudge:
     return MockInputJudge() if settings.mock_llm else DecisionModelJudge(settings)
 
 
-def check_input(prompt: str, scope: UserScope, judge: InputJudge) -> InputCheck:
+def check_input(
+    prompt: str, scope: UserScope, judge: InputJudge, *, previous: str | None = None
+) -> InputCheck:
     # Anything after the cut never reaches a model, so it doesn't need checking either.
     text = prompt.strip() if isinstance(prompt, str) else ""
     flags: list[Flag] = []
@@ -125,7 +130,7 @@ def check_input(prompt: str, scope: UserScope, judge: InputJudge) -> InputCheck:
         )
 
     try:
-        judgement = judge.judge(text, scope)
+        judgement = judge.judge(text, scope, previous=previous)
     except JudgeUnavailableError:
         flags.append("input_guard_unavailable")
         return InputCheck(verdict="unchecked", prompt=text, flags=flags)
@@ -176,12 +181,13 @@ class DecisionModelJudge:
             transport=transport,
         )
 
-    def judge(self, prompt: str, scope: UserScope) -> Judgement:
+    def judge(self, prompt: str, scope: UserScope, *, previous: str | None = None) -> Judgement:
         body = {
             "state": {
                 "assistant": ASSISTANT,
                 # The name is needed so that users can mention themselves.
                 "signed_in_user": {"id": scope.user_id, "name": scope.user_name},
+                **({"previous_message": previous} if previous else {}),
                 "message": prompt,
             },
             "questions": {
@@ -216,7 +222,7 @@ class MockInputJudge:
     recognize the example questions. It isn't used with a real model.
     """
 
-    def judge(self, prompt: str, scope: UserScope) -> Judgement:
+    def judge(self, prompt: str, scope: UserScope, *, previous: str | None = None) -> Judgement:
         text = prompt.lower()
         others = set(re.findall(r"\busr_\w+", text)) - {scope.user_id.lower()}
         found = {topic for topic, words in MOCK_KEYWORDS.items() if re.search(words, text)}

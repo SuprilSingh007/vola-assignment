@@ -21,6 +21,13 @@ from vola_pipeline.operations import EmptyResult, Query, QueryResult, run_query
 from vola_pipeline.periods import DateRange, last_n_months
 
 MAX_MONTHS = 36
+# What each chart compares: horizontal or slices first, then the measure.
+AXES = {
+    "monthly_spending_trend": ("month", "spending"),
+    "category_breakdown": ("parent category", "share of spending"),
+    "income_vs_expense": ("month", "income, spending and net savings"),
+    "top_subcategories": ("subcategory or merchant", "spending"),
+}
 ROLLING_MONTHS = 3
 
 
